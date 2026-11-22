@@ -174,6 +174,7 @@ mod tests {
             file_id: 113_021,
             name: "Ascalon City (pre-Searing)".to_string(),
             instance_value: Some(0xBB14_F539),
+            name_id: None,
         }
     }
 
@@ -184,6 +185,7 @@ mod tests {
             file_id: 113_022,
             name: "Lakeside County".to_string(),
             instance_value: Some(0xBB14_F53A),
+            name_id: None,
         }
     }
 
@@ -363,6 +365,7 @@ mod tests {
             file_id: 0,
             name: "Character Creation".to_string(),
             instance_value: None,
+            name_id: None,
         };
         let point = entry_point(&Entering {
             map: &map,

@@ -243,6 +243,7 @@ impl Pack {
                 name
             },
             instance_value: number(&record, "instance_value")?.map(|value| value as u32),
+            name_id: number(&record, "name_id")?.map(|value| value as u32),
         });
 
         if let Some(file_id) = self.maps.last().map(|map| map.file_id).filter(|file_id| *file_id != 0) {

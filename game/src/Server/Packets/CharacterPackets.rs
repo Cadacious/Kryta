@@ -177,6 +177,26 @@ pub fn character_update_factions(progress: &[u32; FACTIONS_DWORDS]) -> Vec<u8> {
     frame(CHARACTER_UPDATE_FACTIONS, &body)
 }
 
+/// `0x00EE` (`GAME_SMSG_CHARACTER_FACTION_UPDATE` in the table, `GAME_SMSG_AGENT_KILL_REWARD` in
+/// ASURA's): one player attribute's delta - the attribute, then the amount, ten bytes.
+pub const AGENT_KILL_REWARD: u16 = 0x00EE;
+
+/// The attribute id an experience award rides (`0x00EE`'s first dword;
+/// `ASURA/crates/asura-protocol/src/game/skill.rs:30-31`).
+pub const ATTRIBUTE_EXPERIENCE: u32 = 0;
+
+/// `0x00EE`: one player attribute's delta. Attribute 0 is experience; the client applies `+=` to the
+/// sheet, which is what makes the experience bar move without re-sending the whole `0x00E9` block.
+///
+/// Ported from `ASURA/crates/asura-protocol/src/game/skill.rs:19-28`, `agent_kill_reward`, whose source is
+/// Rurik's `toolkit/authsrv/authsrv.py:5911-5960` (23 of 23 live kill frames, 10 of 10 quest hand-ins).
+pub fn agent_kill_reward(attribute: u32, delta: u32) -> Vec<u8> {
+    let mut body = Vec::with_capacity(8);
+    body.extend_from_slice(&attribute.to_le_bytes());
+    body.extend_from_slice(&delta.to_le_bytes());
+    frame(AGENT_KILL_REWARD, &body)
+}
+
 /// `GAME_SMSG_PLAYER_DESTROY` (`0x005A`): a player has left the map - six bytes, the header and the
 /// player id.
 ///
@@ -288,6 +308,16 @@ mod tests {
         assert_eq!(
             faction_max(FACTION_MAX_KURZICK, 10_000),
             vec![0xEA, 0x00, 0x10, 0x27, 0, 0]
+        );
+    }
+
+    /// `0x00EE [0, 2000]`: experience 2000, the two dwords Rurik measured on the kill template, ten
+    /// bytes as the table declares (`ASURA/crates/asura-protocol/src/game/skill.rs:460-466`).
+    #[test]
+    fn a_kill_reward_is_the_attribute_and_the_delta() {
+        assert_eq!(
+            agent_kill_reward(ATTRIBUTE_EXPERIENCE, 2000),
+            vec![0xEE, 0x00, 0, 0, 0, 0, 0xD0, 0x07, 0, 0]
         );
     }
 }

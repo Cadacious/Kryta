@@ -24,7 +24,7 @@ use shared::cryptography::AuthCrypt;
 use shared::network::socket::{Session, SessionFuture, SessionIo};
 
 use crate::server::packets::{
-    agent_packets, creation_load_block, instance_packets, misc_packets,
+    agent_packets, creation_load_block, guild_packets, instance_packets, misc_packets, party_packets,
 };
 use crate::server::protocol::tables::game::{GAME_CMSG_TITLE_DISPLAY, GAME_CMSG_TITLE_HIDE};
 use crate::server::protocol::GameVersion;
@@ -195,6 +195,19 @@ pub(crate) fn is_explorable(map: &crate::world::MapEntry) -> bool {
     map.kind == Some(crate::world::map_kind::EXPLORABLE)
 }
 const CLIENT_DISCONNECT: u16 = 0x8008;
+
+/// Whether a message is one of the party window's requests (`Parties/mod.rs`).
+fn is_party_request(header: u16) -> bool {
+    matches!(
+        header,
+        party_packets::CLIENT_PARTY_INVITE_PLAYER
+            | party_packets::CLIENT_PARTY_ACCEPT_INVITE
+            | party_packets::CLIENT_PARTY_ACCEPT_CANCEL
+            | party_packets::CLIENT_PARTY_ACCEPT_REFUSE
+            | party_packets::CLIENT_PARTY_LEAVE_GROUP
+            | party_packets::CLIENT_PARTY_KICK_PLAYER
+    )
+}
 /// `GAME_CMSG_EQUIP_ITEM` (`0x8030`): the item to wear.
 const CLIENT_EQUIP_ITEM: u16 = 0x8030;
 
@@ -243,6 +256,8 @@ const CLIENT_CHAT_MESSAGE: u16 = 0x8064;
 ///   (`Opcodes.cpp:399,397,404,828,1015`);
 /// - the stored preferences are `PROCESS_THREADUNSAFE`, as `CMSG_UPDATE_ACCOUNT_DATA` is
 ///   (`Opcodes.cpp:654`);
+/// - the party's and the guild's requests are `PROCESS_THREADUNSAFE`, as `CMSG_GROUP_INVITE` and
+///   `CMSG_GUILD_INVITE` are (`Opcodes.cpp`);
 /// - the ping reply and the heartbeat are `PROCESS_INPLACE`: the reference answers its own ping and
 ///   keep-alive in the socket (`WorldSocket.cpp:418-460`), and this world discards both.
 ///
@@ -260,6 +275,13 @@ pub(crate) fn processing_place(header: u16) -> crate::server::world_session_mgr:
         CLIENT_CHAT_MESSAGE | CLIENT_PARTY_TRAVEL | CLIENT_DISCONNECT | CLIENT_STORE_PREFERENCES => {
             ThreadUnsafe
         }
+        party_packets::CLIENT_PARTY_RETURN_TO_OUTPOST
+        | party_packets::CLIENT_PARTY_CANCEL_ENTER_CHALLENGE
+        | guild_packets::CLIENT_GUILD_CREATE
+        | guild_packets::CLIENT_GUILD_INVITE
+        | guild_packets::CLIENT_GUILD_LEAVE
+        | guild_packets::CLIENT_GUILD_ANNOUNCEMENT => ThreadUnsafe,
+        header if is_party_request(header) => ThreadUnsafe,
         instance_packets::CLIENT_LOAD_REQUEST_ITEMS
         | instance_packets::CLIENT_LOAD_REQUEST_SPAWN
         | instance_packets::CLIENT_LOAD_REQUEST_PLAYERS => ThreadUnsafe,
@@ -355,6 +377,12 @@ pub(crate) struct Connection {
     pub(crate) speaker: crate::chat::rules::Speaker,
     /// The agent the client has selected (`Unit::GetTarget`), as its `0x80C1` last named it.
     pub(crate) selected: Option<u32>,
+    /// The client said it is going (`0x8008`): its place in its party is not kept (R11).
+    goodbye: bool,
+    /// The character's guild, read by its load.
+    pub(crate) guild: Option<crate::guilds::Membership>,
+    /// The character's progress since its load, once it has changed.
+    pub(crate) progress: Option<crate::characters::experience::Progress>,
 }
 
 impl Connection {
@@ -368,6 +396,9 @@ impl Connection {
             rbac: std::cell::OnceCell::new(),
             speaker: crate::chat::rules::Speaker::default(),
             selected: None,
+            goodbye: false,
+            guild: None,
+            progress: None,
             moved: false,
             character: None,
             landing: None,
@@ -984,13 +1015,20 @@ impl WorldSession {
             // The district the connection enters: the travel's own number when it named one (R57),
             // otherwise the first with room (R22) - and a named full district is refused rather than
             // moved (R58). The allotment is the world's setting (R5).
+            // A character whose party is expected enters the copy that expects it (`Districts::expect`).
             let entered = match self.world.districts().lock() {
-                Ok(mut districts) => districts.enter(
-                    map,
-                    arrival.district,
-                    u32::from(language),
-                    self.world.settings().district_allotment,
-                ),
+                Ok(mut districts) => {
+                    if districts.enter_expected(map.id, arrival.district, arrival.version.character) {
+                        Ok(arrival.district)
+                    } else {
+                        districts.enter(
+                            map,
+                            arrival.district,
+                            u32::from(language),
+                            self.world.settings().district_allotment,
+                        )
+                    }
+                }
                 Err(_) => Err("the world's district copies are poisoned".to_string()),
             };
             let district = match entered {
@@ -1119,6 +1157,9 @@ impl WorldSession {
         if self.queues.is_kicked() {
             return;
         }
+        if let Phase::Map { load, loaded: true } = &live.phase {
+            self.follow_order(&mut live.state, &live.peer, &load.sheet);
+        }
         let Some(clock) = live.clock.as_mut() else {
             return;
         };
@@ -1239,7 +1280,10 @@ impl WorldSession {
             // The client is going away (GAME_CMSG_DISCONNECT, 0x8008, two bytes): the working
             // implementation's dispatch ends the connection on it, in every phase
             // (ASURA/crates/asura-world/src/dispatch.rs:86).
-            (CLIENT_DISCONNECT, _) => return false,
+            (CLIENT_DISCONNECT, _) => {
+                state.goodbye = true;
+                return false;
+            }
             // The three asks of a map load (`game/Handlers/InstanceHandler.rs`): the items, the
             // entry point - a map that cannot be entered ends the connection - and the players,
             // whose answer ends the load.
@@ -1325,6 +1369,30 @@ impl WorldSession {
             // `begin_transfer`, and one it cannot serve is refused in the log.
             (CLIENT_PARTY_TRAVEL, Phase::Map { load, .. }) => {
                 self.answer_party_travel(state, peer, message, &load.sheet);
+            }
+            // The party window, the countdown's cancel and a defeated party's return
+            // (`game/Handlers/PartyHandler.rs`).
+            (header, Phase::Map { loaded: true, .. }) if is_party_request(header) => {
+                self.answer_party_request(state, peer, header, message);
+            }
+            (party_packets::CLIENT_PARTY_CANCEL_ENTER_CHALLENGE, Phase::Map { loaded: true, .. }) => {
+                self.answer_cancel_countdown(state);
+            }
+            (party_packets::CLIENT_PARTY_RETURN_TO_OUTPOST, Phase::Map { load, loaded: true }) => {
+                self.answer_return_to_outpost(state, peer, &load.sheet);
+            }
+            // The guild panel and the registration window (`game/Handlers/GuildHandler.rs`).
+            (guild_packets::CLIENT_GUILD_CREATE, Phase::Map { load, loaded: true }) => {
+                self.answer_guild_create(state, peer, message, &load.sheet);
+            }
+            (guild_packets::CLIENT_GUILD_INVITE, Phase::Map { load, loaded: true }) => {
+                self.answer_guild_invite(state, peer, message, &load.sheet);
+            }
+            (guild_packets::CLIENT_GUILD_LEAVE, Phase::Map { load, loaded: true }) => {
+                self.answer_guild_leave(state, peer, message, &load.sheet);
+            }
+            (guild_packets::CLIENT_GUILD_ANNOUNCEMENT, Phase::Map { load, loaded: true }) => {
+                self.answer_guild_announcement(state, peer, message, &load.sheet);
             }
             // The client touched a travel object (`0x80C1`): named in the log and nothing more,
             // because a crossing is decided from the player's own step, not from the touch
@@ -1480,16 +1548,17 @@ impl WorldSession {
         self.world.copy(map_id, district)
     }
 
-    /// Draw this connection's player number and agent id from the copy it loads, once. A connection
+    /// Draw this connection's player number and agent id from the copy it loads, once; the player number is
+    /// the one the copy keeps for the character when its party is expected there. A connection
     /// that already has them keeps them. A copy that cannot be reached leaves them undrawn, and the
     /// load names the creation instance's numbers, which the log says.
-    fn draw_ids(&self, state: &mut Connection, map_id: u32, district: u32) {
+    fn draw_ids(&self, state: &mut Connection, map_id: u32, district: u32, character: [u8; 16]) {
         if state.id.is_some() {
             return;
         }
         let drawn = self.world.copy(map_id, district).and_then(|copy| {
             let mut copy = copy.lock().ok()?;
-            Some((copy.allocate_player(), copy.allocate_agent()))
+            Some((copy.number_of(character), copy.allocate_agent()))
         });
         match drawn {
             Some(ids) => state.id = Some(ids),
@@ -1543,7 +1612,7 @@ impl WorldSession {
         // in `0x019A` and in `0x01CC` alike (`recordings/client/feature/vitals/retail-map-change.jsonl`
         // seq 71 and 953, 1274 and 2267). Drawn after it, the record said 1 on every load while every
         // later message named the drawn id (`kryta-map-change.jsonl` seq 974 and 1696).
-        self.draw_ids(state, map.id, district);
+        self.draw_ids(state, map.id, district, sheet.uuid);
         // The map's own kind, as retail sends it: 0 for an outpost
         // (`recordings/client/feature/travel/login-to-portal-20261031-003720.jsonl` seq 6, map 148),
         // 1 for an explorable (`recordings/client/feature/vitals/retail-map-change.jsonl` seq 71, map 146).
@@ -1692,7 +1761,7 @@ impl WorldSession {
             gold: sheet.gold,
             profession: sheet.profession,
             unlocked_professions: sheet.unlocked_professions,
-            level: sheet.level,
+            progress: sheet.progress(),
             name: sheet.name.clone(),
         };
         // The map's clock: ASURA's `Instance::run` owns one per map and wakes on its own interval
@@ -1882,7 +1951,7 @@ impl WorldSession {
 }
 
 /// Seconds since the unix epoch, the clock the district hold counts on (R37).
-fn unix_now() -> u64 {
+pub(crate) fn unix_now() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|duration| duration.as_secs())
@@ -1954,6 +2023,7 @@ impl WorldSession {
         self.save_position(state);
         state.in_world = false;
         let copy = self.my_copy(state);
+        let here = copy.as_ref().and_then(|copy| copy.lock().ok().map(|copy| self.party_here(state, &copy)));
         if let Some((map_id, district)) = state.entered.take()
             && let Ok(mut districts) = self.world.districts().lock()
         {
@@ -1961,12 +2031,16 @@ impl WorldSession {
         }
         // And the body is taken back out of everyone else's world: the player destroyed, then its agent
         // removed, in that order (`ASURA/crates/asura-world/src/instance.rs:466-473`, `farewell`).
-        if let Some(copy) = copy
+        if let (Some(copy), Some(here)) = (copy, here)
             && let Ok(mut copy) = copy.lock()
-            && let Some(peer) = copy.leave(state.player_id())
+            && copy.view(state.player_id()).is_some()
         {
-            let frames = crate::districts::farewell(peer.player_id, peer.agent_id);
-            copy.broadcast(peer.player_id, &frames);
+            // Its party is told while the copy still has it.
+            self.party_farewell(&here, &mut copy, !state.moved && !state.goodbye);
+            if let Some(peer) = copy.leave(state.player_id()) {
+                let frames = crate::districts::farewell(peer.player_id, peer.agent_id);
+                copy.broadcast(peer.player_id, &frames);
+            }
         }
     }
 
@@ -2101,6 +2175,7 @@ mod tests {
                     file_id: 0,
                     name: "Character creation".to_string(),
                     instance_value: None,
+                    name_id: None,
                 },
                 MapEntry {
                     id: 148,
@@ -2108,6 +2183,7 @@ mod tests {
                     file_id: 113_021,
                     name: "Ascalon City (pre-Searing)".to_string(),
                     instance_value: Some(0xBB14_F539),
+                    name_id: None,
                 },
             ],
             vec![crate::maps::MapSpawn {
@@ -2332,6 +2408,7 @@ mod tests {
             file_id: 165_811,
             name: "Isle of the Nameless".to_string(),
             instance_value: None,
+            name_id: None,
         }]);
         assert_eq!(bound, 1);
         let mut prepared = world();
@@ -2464,6 +2541,7 @@ mod tests {
             file_id: 113_021,
             name: "Lakeside County".to_string(),
             instance_value: None,
+            name_id: None,
         });
         let spawns = prepared.spawns().to_vec();
         prepared.set_maps(maps, spawns);
@@ -2669,6 +2747,13 @@ mod tests {
             security: common::common::AccountTypes::Player,
             standing: crate::districts::Standing { position: at, plane: 0, direction: (1.0, 0.0) },
             equipped: [0; 9],
+            character: [0; 16],
+            appearance: 0x0310_0000,
+            profession: 1,
+            secondary_profession: 0,
+            level: 1,
+            wearing: Vec::new(),
+            guild: None,
             displayed_rank: 0,
             map_id: 280,
             district: 1,
@@ -2727,6 +2812,13 @@ mod tests {
                 security: common::common::AccountTypes::Player,
                 standing: crate::districts::Standing { position: (0.0, 0.0), plane: 0, direction: (1.0, 0.0) },
                 equipped: [0; 9],
+                character: [0; 16],
+                appearance: 0x0310_0000,
+                profession: 1,
+                secondary_profession: 0,
+                level: 1,
+                wearing: Vec::new(),
+                guild: None,
                 displayed_rank: 0,
                 map_id: map.id,
                 district: 1,
@@ -2919,7 +3011,7 @@ mod tests {
                     client.read_exact(incoming).expect("the load keeps arriving");
                     reading.apply(incoming);
                 }
-                Err(error) => panic!("a frame of the load did not frame: {error}"),
+                Err(error) => panic!("a frame of the load did not frame: {error}; after {:02X?}", &frames[frames.len().saturating_sub(6)..]),
             }
         }
     }
@@ -3565,6 +3657,7 @@ Logger.root = 6,Console
     ) -> (
         std::net::TcpStream,
         common::cryptography::Arc4,
+        common::cryptography::Arc4,
         Vec<u16>,
     ) {
         let mut client = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
@@ -3629,15 +3722,13 @@ Logger.root = 6,Console
         client.write_all(&ask).unwrap();
         let players = read_load_frames(&mut client, &mut reading);
         let headers = players.iter().map(|(header, _)| *header).collect();
-        (client, reading, headers)
+        (client, reading, sending, headers)
     }
 
-    /// Two players in one copy of a map: the second is told about the first before the load's own block,
-    /// the first is told the second arrived, and told again when it leaves.
-    ///
-    /// `ASURA/crates/asura-world/src/player.rs:499-532` and `instance.rs:432-473`: the introduction is
-    /// the player, its party size, its party and its agent; the farewell is the player destroyed and the
-    /// agent removed.
+    /// Two players in one copy of a map: the second is told about the first after the load's own block
+    /// (`ASURA/crates/asura-world/src/player.rs:784-854`), the first is told the second arrived; the one
+    /// invites the other to its party and is answered; and the first is told the second left, which the
+    /// party is told ahead of the farewell (`instance.rs:466-473`).
     #[test]
     fn two_connections_in_one_map_introduce_each_other() {
         let log = Log::new();
@@ -3652,7 +3743,7 @@ Logger.root = 6,Console
         let mut manager = shared::network::socket_mgr::SocketMgr::new(factory);
         let port = manager.start_network("127.0.0.1", 0, 1).unwrap();
 
-        let (client, mut reading, first) = load_a_player(port, master, [0xBB; 16]);
+        let (client, mut reading, mut sending, first) = load_a_player(port, master, [0xBB; 16]);
         assert_eq!(
             first.first(),
             Some(&0x001D),
@@ -3664,72 +3755,64 @@ Logger.root = 6,Console
             "one body in the map, its own: {first:04X?}"
         );
 
-        let (mut second_client, mut second_reading, second) =
+        let (mut second_client, mut second_reading, mut second_sending, second) =
             load_a_player(port, master, [0xCC; 16]);
-        // The second player's answer opens with the first player's introduction, then its own block.
-        assert_eq!(
-            &second[..4],
-            &[0x0059, 0x00B0, 0x00B1, 0x0020],
-            "the introduction comes before the block: {second:04X?}"
-        );
-        assert_eq!(
-            second[4], 0x001D,
-            "and the block itself follows it: {second:04X?}"
-        );
-
-        // And the first player is told the second arrived: the introduction, the items it wears in the
-        // unnamed form, what the agent is drawn wearing, and its cape (`player.rs:509-532`).
+        assert_eq!(second.first(), Some(&0x001D), "its own block first: {second:04X?}");
+        // Retail's order (`Districts/Peers.rs`, `introduction`), less the guild and with a title.
+        let order = |frames: &[(u16, Vec<u8>)]| -> Vec<u16> {
+            frames
+                .iter()
+                .map(|(header, _)| *header)
+                .filter(|header| {
+                    ![misc_packets::WORLD_SIMULATION_TICK, item_packets::ITEM_LOW_DETAIL].contains(header)
+                })
+                .collect()
+        };
+        let whole = [0x0059, 0x00B0, 0x00B1, 0x00A6, 0x009F, 0x00F4, 0x003C, 0x00F0, 0x0020, 0x006E, 0x0048];
+        let met = read_frames_until(&mut second_client, &mut second_reading, misc_packets::AGENT_DISPLAY_CAPE);
+        assert_eq!(order(&met), whole);
         let mut first_client = client;
-        let arrived = read_frames_until(
-            &mut first_client,
-            &mut reading,
-            misc_packets::AGENT_DISPLAY_CAPE,
-        );
-        // The world keeps ticking the connection while it waits, so the ticks are set aside first: what
-        // is being read is the announcement, in the order the working implementation sends it.
-        let headers: Vec<u16> = arrived
-            .iter()
-            .map(|(header, _)| *header)
-            .filter(|header| *header != misc_packets::WORLD_SIMULATION_TICK)
-            .collect();
-        assert_eq!(
-            &headers[..4],
-            &[0x0059, 0x00B0, 0x00B1, 0x0020],
-            "the other player's introduction: {headers:04X?}"
-        );
-        assert!(
-            headers.contains(&item_packets::CREATE_UNNAMED_ITEM),
-            "and what it wears, in the form a bag slot uses: {headers:04X?}"
-        );
-        assert!(
-            headers.contains(&misc_packets::UPDATE_AGENT_VISUAL_EQUIPMENT),
-            "and the nine items its agent is drawn wearing: {headers:04X?}"
-        );
-        assert_eq!(headers.last(), Some(&misc_packets::AGENT_DISPLAY_CAPE));
-        let first_selection = read_title_frames(&mut second_client, &mut second_reading);
-        assert_eq!(
-            first_selection.last().unwrap().1,
-            title_packets::rank_display(1, world.titles().initial_display_rank())
-        );
-        let second_selection = read_title_frames(&mut first_client, &mut reading);
-        assert_eq!(
-            second_selection.last().unwrap().1,
-            title_packets::rank_display(2, world.titles().initial_display_rank())
-        );
+        let arrived =
+            read_frames_until(&mut first_client, &mut reading, misc_packets::AGENT_DISPLAY_CAPE);
+        assert_eq!(order(&arrived), whole);
+        for (frames, player) in [(&met, 1), (&arrived, 2)] {
+            let title = frames.iter().find(|(header, _)| *header == title_packets::TITLE_RANK_DISPLAY).unwrap();
+            assert_eq!(title.1, title_packets::rank_display(player, world.titles().initial_display_rank()));
+        }
+
+        // The second invites the first, and the first accepts: each is in the other's party window.
+        let mut ask = vec![0xA0, 0x80, 1, 0];
+        second_sending.apply(&mut ask);
+        second_client.write_all(&ask).unwrap();
+        let invited = read_frames_until(&mut first_client, &mut reading, 0x01C6);
+        assert_eq!(order(&invited), [0x01D3, 0x01CC, 0x01D4, 0x01C6], "the party that invites, then its request");
+        read_frames_until(&mut second_client, &mut second_reading, 0x01C5);
+        let mut ask = vec![0x9C, 0x80, 2, 0];
+        sending.apply(&mut ask);
+        first_client.write_all(&ask).unwrap();
+        let joined = read_frames_until(&mut first_client, &mut reading, 0x01BF);
+        assert_eq!(order(&joined), [0x01C9, 0x01CC, 0x00B0, 0x00B1, 0x003C, 0x01B3, 0x01E0, 0x01BF]);
+        let joined = read_frames_until(&mut second_client, &mut second_reading, 0x003C);
+        assert_eq!(order(&joined), [0x01CA, 0x01CC, 0x00B0, 0x00B1, 0x003C]);
+        assert_eq!(joined[joined.len() - 3].1, vec![0xB0, 0, 2, 0, 2], "two players, led by the one who invited");
+
+        // What the one says on Team, the other hears: `0x005D`, then who spoke.
+        let line: Vec<u16> = "#hello".encode_utf16().collect();
+        let mut say = vec![0x64, 0x80, 0, 0, 0, 0];
+        say.extend_from_slice(&(line.len() as u16).to_le_bytes());
+        say.extend(line.iter().flat_map(|unit| unit.to_le_bytes()));
+        second_sending.apply(&mut say);
+        second_client.write_all(&say).unwrap();
+        let heard = read_frames_until(&mut first_client, &mut reading, 0x0061);
+        assert_eq!(order(&heard), [0x005D, 0x0061]);
 
         // The second player leaves; the first is told the player is gone and the agent with it.
         let _ = second_client.shutdown(std::net::Shutdown::Both);
         let gone = read_frames_until(&mut first_client, &mut reading, 0x0021);
-        let headers: Vec<u16> = gone
-            .iter()
-            .map(|(header, _)| *header)
-            .filter(|header| *header != misc_packets::WORLD_SIMULATION_TICK)
-            .collect();
-        assert_eq!(
-            headers,
-            vec![0x005A, 0x0021],
-            "the farewell, in the reference's order"
-        );
+        let headers = order(&gone);
+        assert_eq!(headers[..2], [0x01D0, 0x01D1], "the party hears it first: {headers:04X?}");
+        assert!(headers.contains(&0x01CB), "and the one left leads it: {headers:04X?}");
+        assert_eq!(headers[headers.len() - 2..], [0x005A, 0x0021], "then the farewell");
 
         manager.stop_network();
         log.shutdown();
@@ -4230,6 +4313,7 @@ Logger.root = 6,Console
             file_id: 112_508,
             name: "Ascalon Academy".to_string(),
             instance_value: None,
+            name_id: None,
         });
         let mut spawns = prepared.spawns().to_vec();
         spawns.push(crate::maps::MapSpawn {

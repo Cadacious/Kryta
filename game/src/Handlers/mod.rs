@@ -41,3 +41,11 @@ pub mod instance;
 
 #[path = "TitleHandler.rs"]
 pub mod title;
+
+/// The party family: the party window, the countdown and the return of a defeated party.
+#[path = "PartyHandler.rs"]
+pub mod party;
+
+/// The guild family: the guild panel and the registration window.
+#[path = "GuildHandler.rs"]
+pub mod guild;

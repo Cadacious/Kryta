@@ -667,6 +667,39 @@ impl WorldSession {
 
         }
     }
+
+    /// Set the character's total experience: the level and the skill points follow from the curve, the row is
+    /// written, and the client is told in the shape the change calls for
+    /// (`ASURA/crates/asura-world/src/player.rs:477-559`, `Characters/Experience.rs`). The body takes the
+    /// health and energy of a new level at its next load.
+    pub(crate) fn set_experience(
+        &self,
+        state: &mut Connection,
+        peer: &str,
+        sheet: &crate::characters::CharacterSheet,
+        total: u32,
+    ) -> Result<crate::characters::experience::Progress, String> {
+        use crate::characters::experience::{apply, told, Told};
+        let curve = self.world.experience().ok_or("This world has no experience curve.")?;
+        let before = state.progress.unwrap_or_else(|| sheet.progress());
+        let after = apply(curve, before, total);
+        let characters = self.characters().ok_or("This world has no character database.")?;
+        match characters.set_progress(&crate::characters::uuid_text(&sheet.uuid), &after) {
+            Ok(true) => {}
+            Ok(false) => return Err("The character has no row to write.".to_string()),
+            Err(_) => return Err("The experience was not written. The server's log says why.".to_string()),
+        }
+        state.progress = Some(after);
+        let frames = match told(before, after) {
+            Told::Award(delta) => {
+                vec![character_packets::agent_kill_reward(character_packets::ATTRIBUTE_EXPERIENCE, delta)]
+            }
+            Told::Block => vec![crate::agents::player::progress_record(&after)],
+            Told::Nothing => Vec::new(),
+        };
+        self.send(peer, &frames, "the experience change");
+        Ok(after)
+    }
 }
 
 #[cfg(test)]

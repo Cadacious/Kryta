@@ -57,6 +57,10 @@
     "value": "Server/commands.json",
     "doc": "This flavor's command table, AzerothCore's `command` table: rows of name, security and help. It gives each command declared by the command scripts its help text and, where it differs, its security level; a row naming no command is logged and skipped. Read at start-up; the world stops if it is missing or broken (docs/decisions/0011-the-command-surface-is-content.md)."
   },
+  "GuildsFile": {
+    "value": "Server/guilds.json",
+    "doc": "This flavor's guild settings: the prices (read and not charged yet), what a new guild starts with, and the steps of its change counter. Read at start-up; the world stops if it is missing or broken."
+  },
 
   "World": {
     "DistrictAllotment": {
@@ -99,6 +103,14 @@
     "MissionButton": {
       "value": true,
       "doc": "Whether an outpost that offers a mission presents the 'Enter Mission' button (R56)."
+    },
+    "ResignSecs": {
+      "value": 5,
+      "doc": "Seconds between a party member's /resign and its death, from ASURA's travel.json resign_secs; a live batch measured 5.55 s."
+    },
+    "CountdownSecs": {
+      "value": 10,
+      "doc": "Seconds a leader's world-map party travel counts down before the redirect, from ASURA's travel.json countdown_secs; a live capture measured 10.05 s."
     },
     "AgentSpeed": {
       "value": 288,

@@ -378,6 +378,51 @@ impl DatabaseCharacters {
         }
     }
 
+    /// Write a character's progress - experience, level and the skill points held and earned - in one
+    /// row update (`ASURA/crates/asura-db/src/game.rs:207-230`, `set_progress`). The caller computes the
+    /// four numbers from the curve (`Characters/Experience.rs`); this is the row, not the rule. Answers
+    /// whether the character row is there.
+    pub fn set_progress(
+        &self,
+        uuid: &str,
+        progress: &crate::characters::experience::Progress,
+    ) -> Result<bool, String> {
+        let reply = match self.pool.lock() {
+            Ok(pool) => pool.query_reply(
+                "UPDATE \"characters\" SET \"experience\" = $2, \"level\" = $3, \
+                 \"skill_points\" = $4, \"skill_points_total\" = $5 \
+                 WHERE \"uuid\" = $1 RETURNING 1",
+                vec![
+                    Param::Text(uuid.to_string()),
+                    Param::Integer(i64::from(progress.experience)),
+                    Param::Integer(i64::from(progress.level)),
+                    Param::Integer(i64::from(progress.skill_points)),
+                    Param::Integer(i64::from(progress.skill_points_total)),
+                ],
+            ),
+            Err(_) => {
+                return Err(
+                    "the character database pool is poisoned; the progress was not written"
+                        .to_string(),
+                );
+            }
+        };
+        match reply.recv() {
+            Ok(Ok(rows)) => Ok(!rows.is_empty()),
+            Ok(Err(error)) => {
+                self.log.out(
+                    LogLevel::Error,
+                    "server.characters",
+                    format!("Cannot write the progress of {uuid}: {error}"),
+                );
+                Err(error)
+            }
+            Err(_) => {
+                Err("the character database answered no query: it is shutting down".to_string())
+            }
+        }
+    }
+
     /// Record the outpost a character is now in - R14's "last outpost visited", which a later load
     /// (and the login's list) places it at.
     ///
@@ -421,7 +466,9 @@ impl DatabaseCharacters {
         let reply = match self.pool.lock() {
             Ok(pool) => pool.query_reply(
                 "SELECT \"name\", \"campaign\", \"primary_profession\", \"gold\"::bigint, \
-                 \"appearance\"::bigint, \"level\"::bigint, \"unlocked_professions\"::bigint \
+                 \"appearance\"::bigint, \"level\"::bigint, \"unlocked_professions\"::bigint, \
+                 \"secondary_profession\", \"last_outpost\", \"experience\"::bigint, \
+                 \"skill_points\"::bigint, \"skill_points_total\"::bigint \
                  FROM \"characters\" WHERE \"uuid\" = $1",
                 vec![Param::Text(uuid.to_string())],
             ),
@@ -456,6 +503,11 @@ impl DatabaseCharacters {
                 appearance: row.get::<usize, i64>(4) as u32,
                 level: row.get::<usize, i64>(5) as u8,
                 unlocked_professions: row.get::<usize, i64>(6) as u32,
+                secondary_profession: row.get::<usize, i64>(7) as u8,
+                last_outpost: row.get::<usize, i64>(8) as u16,
+                experience: row.get::<usize, i64>(9).clamp(0, i64::from(u32::MAX)) as u32,
+                skill_points: row.get::<usize, i64>(10).clamp(0, i64::from(u32::MAX)) as u32,
+                skill_points_total: row.get::<usize, i64>(11).clamp(0, i64::from(u32::MAX)) as u32,
             })
             .unwrap_or(missing)
     }
@@ -1129,6 +1181,8 @@ impl DatabaseCharacters {
         for statement in [
             "DELETE FROM \"item_instance\" WHERE \"character_uuid\" = $1 RETURNING 1",
             "DELETE FROM \"character_unlock\" WHERE \"character_uuid\" = $1 RETURNING 1",
+            "DELETE FROM \"guild_members\" WHERE \"character_uuid\" = $1 RETURNING 1",
+            "DELETE FROM \"guild_invites\" WHERE \"character_uuid\" = $1 RETURNING 1",
             "DELETE FROM \"characters\" WHERE \"uuid\" = $1 RETURNING 1",
         ] {
             let reply = match self.pool.lock() {

@@ -74,6 +74,19 @@ pub trait ChatSession {
     fn send_frames(&mut self, frames: Vec<Vec<u8>>, what: &str);
     /// Start a transfer to the map a player typed (the travel family's own machinery).
     fn teleport(&mut self, destination: &str);
+    /// Resign: the player dies, and its party is defeated once every member has resigned. Every outcome is
+    /// answered by the session, as with `teleport`.
+    fn resign(&mut self) {}
+    /// Open the Guild Registration window.
+    fn register_guild(&mut self) {}
+    /// The player's experience, level and skill points.
+    fn progress(&self) -> crate::characters::experience::Progress {
+        Default::default()
+    }
+    /// Set the player's total experience, and answer what it then has.
+    fn set_experience(&mut self, _total: u32) -> Result<crate::characters::experience::Progress, String> {
+        Err("This session has no character.".to_string())
+    }
     /// Write a line to the server's log, about this session.
     fn log(&mut self, line: &str);
     /// The account id, the player and where it stands, for the GM log (`LogCommandUsage`).
