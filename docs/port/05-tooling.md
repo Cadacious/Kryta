@@ -49,6 +49,7 @@ clone.
 | `tools/capture/read.py` | reads a capture back in the layer it declares - `--describe`, `--header`, `--limit`, `--assume-layer`, `--self-test` - and refuses a file that states no layer | nothing; it is Python 3 and standard library only | ASURA `tools/capture-read.py` |
 | `tools/capture/diff.py` | compares two captures message by message: agreement count, then the first divergences with both payloads; refuses a struct-layer file against a wire-layer one, because the two widen fields differently | nothing; standard library only | new; the comparison workflow `0012-chat-text-is-sent.md` used by hand |
 | `tools/capture/capture_file.py` | the one implementation of the layer rules both of the above use | nothing | ASURA `tools/capture-read.py`'s layer half |
+| `tools/recorder/` | `kryta-recorder`, a program with its own window that answers "what do we already have about X" from recordings nobody described: see "Kryta Recorder" below | nothing but the files: no client, no server. `eframe` and `rfd` for the window, in a workspace and lock file of its own | this tree's own |
 | `worldserver --bin kryta-cli` | the standalone operator client, AzerothCore's SOAP caller: `kryta-cli <command line>` sends one line to the world's `POST /v1/commands` and prints what the command printed (`kryta-cli server info`, `kryta-cli commands`, `kryta-cli help server info`), `--help` prints the usage, and `init-credential <file>` creates and restricts the service credential. It holds no command of its own: the line runs through the world's command tree as the console runs it. The port and credential come from `Control.Port`/`Control.CredentialFile` in the world program's settings - its file in the flavor `config/flavor.json` names, with `config/machine.json` over it (another file with `-c`), or from `--port` and `--credential-file`, so no plumbing is typed per call | a running world with `Control.Enable` and a credential file | new; the client ASURA's supervisor verbs are the precedent for |
 
 ## Capturing the server
@@ -335,6 +336,64 @@ project that injects into the client (`--py4gw-root`, or `PY4GW_STEALTH`); no pr
 repository reads from it. A record is the client's message *struct*, not the packed frame -
 `docs/port/02-wire.md`, "Three kinds of capture", says which one a file holds, and so does the `layer`
 field in the header of a capture this tool writes now; the older committed captures have no such field.
+
+## Kryta Recorder
+
+`tools/recorder/`: people hand over recordings with no context, and the tool says what they
+hold. Before a recording is asked for, the catalogue is asked first. Its purpose, how it decides what
+happened, and its plan are `docs/port/37-kryta-recorder.md`. The manual for the people who use it is
+`tools/recorder/MANUAL.txt`: the *Help* page shows it and the portable folder holds it.
+
+```text
+cd tools/recorder
+cargo run --release                          # the window
+cargo run --release -- C:/my/recordings      # the window, with these files or folders added
+cargo run --release -- --wanted              # what is still needed
+cargo run --release -- --events quest        # what happens in the recordings, by name or message
+cargo run --release -- --story whisper       # what happens in one recording
+cargo run --release -- --show 0x0039         # everything about one message
+cargo run --release -- --value 910 live      # messages that hold a number
+cargo run --release -- --clean whisper out.jsonl   # a copy without names and chat
+cargo run --release -- --learn               # keep what the live recordings show as known
+```
+
+- **It recognises a file by its contents:** this tree's and ASURA's captures, and Preforged's packet
+  logs, whole or split into `.partNNN`. The layer is found by which one its messages fit, and is not
+  taken from the header. A file that is no packet recording is listed with the reason.
+- **It counts an event once.** Copies are dropped, and so is a piece cut out of a longer recording,
+  which is matched by the client's clock.
+- **It never shows a cut message as empty.** Preforged's logger keeps four bytes of a message that
+  holds a list, and such a message is marked as cut. One whose size disagrees with our table shows no
+  fields: `0x01A6` is one (52 bytes in the client, 48 by the table).
+- **The origin is read from the file, or stated by a person; it is never guessed.** A server that
+  recorded itself names itself. The sniffer writes which client it was attached to: a patched client
+  means our server, and the untouched `Gw.exe` means the live game, because the patch replaces the
+  handshake's keys and only a patched client can join our server. Any other file is `unknown` until it
+  is stated in the window or in `catalog.json`, and an unknown origin is not evidence of the live game.
+- **A name marked `?` is unproven:** a message's from Py4GW's packet catalogue
+  (`data/packet-labels.json`, `docs/research-sources.md`), an event's until a person has checked it.
+- **It never changes a recording.** A cleaned copy is a new file, and blanks every text, every
+  identifier and every message it cannot read whole.
+
+Its files, all JSON: `catalog.json` belongs to one machine (`catalog.json.dist` until there is one);
+`data/event-names.json` holds the names people gave; `data/known-events.json` is written by `--learn`,
+to be run after live recordings are added; `data/wanted.json` follows
+`docs/port/27-recording-checklist.md` and changes with it.
+
+**Recording from the window** starts `tools/client/sniff-capture.py` with administrator rights, which
+Windows asks the person for, and steers it through a folder (`--control`): a sign of life, a stop, the
+person's notes, and the script's status. The capture ends by itself when the window is gone.
+
+**The portable folder**, with everything a person needs and nothing to install:
+
+```text
+cd tools/recorder
+cargo run --release --bin kryta-recorder-package -- <a new folder> --recorder <Py4GW_Stealth>
+```
+
+It holds the program, its data, the script, a copy of Py4GW_Stealth and python.org's 32-bit embeddable
+Python, checked against a sum in `package/main.rs`; a zip is written beside it. Without `--recorder` it
+reads recordings and cannot make them.
 
 ## Evidence
 

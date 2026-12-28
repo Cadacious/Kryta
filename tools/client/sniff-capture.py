@@ -86,10 +86,13 @@ This file stays ASCII-only, like every script in tools/ (docs/work/session-hando
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -247,6 +250,55 @@ def exe_identity(exe_path: str | None) -> dict:
         pass
 
     return identity
+
+
+# --------------------------------------------------------------------------- #
+# being run by a program
+# --------------------------------------------------------------------------- #
+
+class Control:
+    """The folder a program steers this capture through (`tools/recorder/src/recorder.rs`).
+
+    The program writes ``alive`` every second, ``stop`` once, and a line in ``notes.txt`` for each
+    note. This tool writes ``status.json``. When ``alive`` goes stale the program is gone, and the
+    capture ends by itself so that no hook stays in the client.
+    """
+
+    STALE_SECONDS = 30.0
+
+    def __init__(self, folder: Path) -> None:
+        self.folder = folder
+        self.notes_read = 0
+        self.last_status = 0.0
+
+    def status(self, state: str, messages: int = 0, file: Path | None = None, error: str = "") -> None:
+        text = json.dumps({"state": state, "messages": messages, "file": str(file or ""), "error": error})
+        beside = self.folder / "status.new"
+        try:
+            beside.write_text(text, encoding="utf-8")
+            os.replace(beside, self.folder / "status.json")
+        except OSError:  # the reader has it open for a moment; the next status replaces it
+            pass
+        self.last_status = time.time()
+
+    def should_stop(self) -> bool:
+        if (self.folder / "stop").exists():
+            return True
+        try:
+            return time.time() - (self.folder / "alive").stat().st_mtime > self.STALE_SECONDS
+        except OSError:
+            return True
+
+    def new_notes(self) -> list[str]:
+        try:
+            with (self.folder / "notes.txt").open("rb") as handle:
+                handle.seek(self.notes_read)
+                data = handle.read()
+        except OSError:
+            return []
+        whole = data[: data.rfind(b"\n") + 1]
+        self.notes_read += len(whole)
+        return [line for line in whole.decode("utf-8", "replace").splitlines() if line.strip()]
 
 
 # --------------------------------------------------------------------------- #
@@ -445,7 +497,9 @@ def run_capture(args) -> int:
     names = frozenset(NAME_RE_STOC_HEADERS) if not args.raw else frozenset()
     headers = parse_headers(args.header)
 
-    out = Path(args.out) if args.out else REPO_ROOT / "recordings" / "client" / "feature" / "movement" / (
+    # ``{stamp}`` in the name is the time the capture starts, so a program can ask for a new file.
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    out = Path(args.out.replace("{stamp}", stamp)) if args.out else REPO_ROOT / "recordings" / "client" / "feature" / "movement" / (
         f"movement-sniff-{datetime.now().strftime('%Y%m%d-%H%M%S')}.jsonl"
     )
 
@@ -474,6 +528,7 @@ def run_capture(args) -> int:
     # subtract the client's own numbers instead; the span is in the summary so its unit is readable.
     first_tick: int | None = None
     last_tick: int | None = None
+    failure = ""
 
     try:
         with open_capture(out) as handle:
@@ -511,10 +566,10 @@ def run_capture(args) -> int:
             })
 
             # With `--header`, only those inbound headers are hooked at all. The injection's event
-            # region holds 64 records between two drains and drops the rest in silence, and an area
-            # load delivers hundreds: measured in recordings/client/raw/login-unfiltered-17072.jsonl,
-            # where drain after drain holds exactly 64 StoC records and 0x008A, 0x00B5 and 0x00DB of
-            # the load are absent. Filtering after the fact, as this tool did, filters what survived.
+            # region drops in silence what does not fit between two drains. It held 64 records until
+            # version 8 of Py4GW_Stealth's shared block, and an area load delivers hundreds: in
+            # recordings/client/raw/login-unfiltered-17072.jsonl drain after drain holds exactly 64
+            # StoC records and 0x008A, 0x00B5 and 0x00DB of the load are absent. It holds 1024 since.
             if headers is not None:
                 from py4gw.native_src.packets import py_packet_sniffer
                 py_packet_sniffer.SetStoCHeaderFilter(headers)
@@ -529,8 +584,23 @@ def run_capture(args) -> int:
             # number of seconds, instead of letting the run look healthy until Ctrl+C.
             last_packet = started
             warned = False
+            control = args.control
+            if control:
+                control.status("recording", 0, out)
             try:
                 while True:
+                    if control:
+                        for note in control.new_notes():
+                            write_record(handle, {
+                                "record": "note",
+                                "t": round(time.time() - started, 3),
+                                "tick": last_tick or 0,
+                                "text": note,
+                            })
+                        if time.time() - control.last_status > 0.5:
+                            control.status("recording", captured, out)
+                        if control.should_stop():
+                            break
                     entries = SNIFFER.get_logs(args.dir)
                     if entries:
                         last_packet = time.time()
@@ -599,6 +669,7 @@ def run_capture(args) -> int:
                 })
     except Exception as exc:  # noqa: BLE001 - always disconnect before leaving
         print(f"capture failed: {exc}", file=sys.stderr)
+        failure = str(exc) or type(exc).__name__
         return 4
     finally:
         # Cleanup of a capture that already happened. Both steps can fail in a way that says
@@ -613,6 +684,8 @@ def run_capture(args) -> int:
             py4gw.disconnect()
         except Exception as exc:  # noqa: BLE001
             print(f"--- note: disconnect reported {exc}", file=sys.stderr)
+        if args.control:
+            args.control.status("failed" if failure else "saved", captured, out, failure)
 
 
     print(f"--- {captured} packet(s) in {time.time() - started:.1f}s -> {out}")
@@ -680,6 +753,25 @@ def run_self_test() -> int:
           json.loads(lines[1])["header"] == 0x3D and json.loads(lines[1])["size"] == 28)
     target.unlink(missing_ok=True)
 
+    folder = Path(tempfile.mkdtemp(prefix="kryta-control-"))
+    try:
+        control = Control(folder)
+        check("a capture nobody steers any more stops", control.should_stop())
+        (folder / "alive").write_text("")
+        check("a steered capture goes on", not control.should_stop())
+        (folder / "notes.txt").write_bytes(b"first\nhalf a li")
+        check("a note is read once it is whole", control.new_notes() == ["first"])
+        with (folder / "notes.txt").open("ab") as handle:
+            handle.write(b"ne\n")
+        check("each note is read once", control.new_notes() == ["half a line"])
+        control.status("recording", 3)
+        check("the status is readable JSON",
+              json.loads((folder / "status.json").read_text())["messages"] == 3)
+        (folder / "stop").write_text("")
+        check("a stop is seen", control.should_stop())
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
     print(f"\n--- self-test: {'PASS' if failures == 0 else f'{failures} FAILURE(S)'}")
     return 0 if failures == 0 else 1
 
@@ -706,6 +798,8 @@ def main(argv: list[str]) -> int:
                         default=os.environ.get("PY4GW_STEALTH", DEFAULT_PY4GW_ROOT),
                         help="where the client-side injection lives (default: PY4GW_STEALTH "
                              "or the machine's usual location)")
+    parser.add_argument("--control", type=str, default=None,
+                        help="a folder another program steers this capture through (class Control)")
     parser.add_argument("--self-test", action="store_true",
                         help="check the sanitizer and the writer without a client or elevation")
     args = parser.parse_args(argv)
@@ -715,7 +809,19 @@ def main(argv: list[str]) -> int:
     blocked = require_32_bit(argv)
     if blocked is not None:
         return blocked
-    return run_capture(args)
+    if args.control is None:
+        return run_capture(args)
+    # Nobody sees this console, so what would be printed on a failure is the status the program shows.
+    args.control = Control(Path(args.control))
+    said = sys.stderr = io.StringIO()
+    try:
+        code = run_capture(args)
+        why = said.getvalue().strip()
+    except Exception as exc:  # noqa: BLE001 - the program has to hear about it
+        code, why = 4, f"{type(exc).__name__}: {exc}"
+    if code not in (0, 4) or (code == 4 and not said.getvalue().startswith("capture failed")):
+        args.control.status("failed", error=why or f"the recorder ended with code {code}")
+    return code
 
 
 if __name__ == "__main__":

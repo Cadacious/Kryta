@@ -1,0 +1,107 @@
+KRYTA RECORDER
+
+Kryta Recorder tells you what is inside recordings of Guild Wars, and makes new ones.
+A recording is a file with the messages the game and its server sent each other while somebody
+played. You never have to say what is in one: finding that out is what this program is for.
+
+START
+
+1. Unpack the whole zip into a folder of your own. Do not start the program inside the zip.
+2. Double-click kryta-recorder.exe. There is nothing to install.
+3. Windows may say it does not know the program, because it is not signed.
+   Click "More info", then "Run anyway".
+
+The first time, the list is empty. Load recordings, or make one.
+
+LOAD RECORDINGS
+
+Any of these works:
+
+- Click "Add files..." at the top and choose one or more recordings.
+- Click "Add a folder..." to read everything in a folder and in the folders inside it.
+- Drag files or a folder onto the window.
+- Copy files into the folder "recordings" beside the program, then click "Read again".
+
+Recordings end in .jsonl or .log. Large ones may be split into .part001, .part002 and so on:
+keep those together and add their folder.
+
+The program remembers what you added and loads it the next time. It reads files where they are:
+if you move or delete them, they are gone from the list.
+
+To take something off the list, open "Places it reads" at the top left and click "Remove".
+Your files are not deleted.
+
+LOOK AT A RECORDING
+
+Open "Recordings" and click one on the left. You see:
+
+- New, in green: things that were not in any recording we had before. These are the most useful.
+- What happens in it: for example a level gained or a quest finished, and how often.
+  Click one to see the exact moment. A "?" means nobody has checked that name yet.
+- Lines in yellow: what is wrong with the recording, for example that messages were lost.
+- Recorded on: the live game or a private server. If it says "not known" and you know, click the
+  right one. If you do not know, leave it.
+
+The same recording added twice is shown once.
+
+MAKE A RECORDING
+
+1. Start Guild Wars and stop at the character list. Then the recording knows which character is
+   yours.
+2. Open "Record" and choose the game. If it is not there, click "Look again".
+3. Click "Record". Windows asks for permission; click Yes. The recorder has to read the messages
+   inside the game, and your antivirus program may object to that.
+4. Play as you like. If something interesting happens you can write it down, but you do not
+   have to.
+5. Click "Stop and save". The recording opens by itself.
+
+Recordings are saved in the folder "recordings" beside the program. This works on Windows only.
+Leave Kryta Recorder open while you record: if you close it, the recording stops.
+
+Not sure what to do in the game? "Still needed" lists what is missing. Any of it helps.
+
+SHARE A RECORDING
+
+1. Open the recording and click "Make a copy to share...".
+2. Read what was taken out and what is still in it. Names and chat are taken out. Notes you wrote
+   stay in, so do not share it if you wrote something private.
+3. Click "Save the copy..." and put that file in a zip. Never send the original.
+4. Open this page, drop the zip on the form and send it. You need a GitHub account.
+   https://github.com/apoguita/Kryta-Recordings/issues/new?template=recording.yml
+
+What you upload there is public at once. The zip can be up to 25 MB.
+The program itself never sends anything anywhere.
+
+NAME AN EVENT
+
+Open "Events". If you recognise something in the list, click it, look at an example, write what a
+player would call it, tick "I checked an example" and click "Save the name". Every recording shows
+that name from then on.
+
+ADVANCED
+
+This page shows the messages themselves and finds a number in them, such as a skill or an item.
+You do not need it for anything above.
+
+WHEN SOMETHING DOES NOT WORK
+
+- The list is empty: nothing was added yet. See "Load recordings".
+- Dragging does nothing: Windows blocks it when the program runs as administrator. Start it with a
+  normal double click, or use "Add files...".
+- "No recording was found in ...": the files there are not recordings. Open "Files that are
+  no recording" at the top left to read why.
+- "The list could not be saved": the program's folder cannot be written to. Move it to a folder of
+  your own, such as Documents.
+- The game is not listed on "Record": start the game first, then click "Look again".
+- In PowerShell the program is not found: write .\kryta-recorder.exe, with the dot and the slash.
+
+REMOVE IT
+
+Delete the folder. Your recordings are in it, in "recordings": move them out first if you want
+to keep them.
+
+LICENSE
+
+Kryta Recorder is free software under the GNU Affero General Public License, version 3 or later.
+The part that records comes from other projects, each with its license in the folder "recorder":
+Py4GW_Stealth (Apache 2.0), which follows GwAu3 in places (MIT), and Python.

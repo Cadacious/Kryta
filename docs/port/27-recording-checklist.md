@@ -4,6 +4,10 @@ Each test is: **start a recording, do one small thing in the game, stop the reco
 that comes out is what the server is then built from. What the recorded files hold is
 `docs/evidence/recordings-2026-12-02/`, and they are indexed in `recordings/index.jsonl`.
 
+Before doing a test, ask `tools/recorder/` whether a recording already holds it: its page
+*Still needed* follows this list, and `data/wanted.json` there changes with it
+(`docs/port/37-kryta-recorder.md`).
+
 ## Done
 
 - [x] Test 1 - talking on three channels in a town

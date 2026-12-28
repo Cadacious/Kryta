@@ -1,0 +1,209 @@
+{
+  "information": "What is still needed, from docs/port/27-recording-checklist.md; 'test' is its number there. 'needs' are the messages one live event must hold for it to count as recorded: the client's request (0x8...) and the server's answer, from docs/port/35-experience-levels-attributes.md and docs/port/36-skill-assignment.md. Without 'needs', messages alone cannot show it and a person has to look.",
+  "wanted": [
+    {
+      "title": "Gain a level",
+      "test": 38,
+      "needs": [
+        "0x0039",
+        "0x009F.37"
+      ],
+      "note": "Whether it came from a kill or a quest is seen in the examples."
+    },
+    {
+      "title": "Kill foes in a party, near and far from the others",
+      "test": 39,
+      "needs": []
+    },
+    {
+      "title": "Gain a skill point after level 20",
+      "test": 40,
+      "needs": []
+    },
+    {
+      "title": "Gain several levels from one reward",
+      "test": 41,
+      "needs": []
+    },
+    {
+      "title": "Kill a boss, and a foe in hard mode",
+      "test": 42,
+      "needs": []
+    },
+    {
+      "title": "Work off a death penalty by killing foes",
+      "test": 43,
+      "needs": []
+    },
+    {
+      "title": "Raise an attribute with +",
+      "test": 44,
+      "needs": [
+        "0x800F",
+        "0x0036"
+      ]
+    },
+    {
+      "title": "Lower an attribute with -",
+      "test": 44,
+      "needs": [
+        "0x800E",
+        "0x0036"
+      ]
+    },
+    {
+      "title": "Load an attribute template",
+      "test": 45,
+      "needs": [
+        "0x8010"
+      ]
+    },
+    {
+      "title": "Change the secondary profession",
+      "test": 45,
+      "needs": [
+        "0x8041",
+        "0x00B7"
+      ]
+    },
+    {
+      "title": "Put on armor with a rune, and headgear",
+      "test": 46,
+      "needs": [
+        "0x8030",
+        "0x003B"
+      ]
+    },
+    {
+      "title": "Get attribute points from a quest",
+      "test": 47,
+      "needs": []
+    },
+    {
+      "title": "Raise an attribute of a hero",
+      "test": 48,
+      "needs": []
+    },
+    {
+      "title": "Put a skill in a slot, or take it out",
+      "test": 50,
+      "needs": [
+        "0x805C",
+        "0x00D9"
+      ]
+    },
+    {
+      "title": "Swap two skills on the bar",
+      "test": 50,
+      "needs": [
+        "0x805E",
+        "0x00D9"
+      ]
+    },
+    {
+      "title": "Move a skill to an empty slot",
+      "test": 50,
+      "needs": [
+        "0x805F",
+        "0x00D9"
+      ]
+    },
+    {
+      "title": "Load a skill template",
+      "test": 51,
+      "needs": [
+        "0x805D"
+      ]
+    },
+    {
+      "title": "Open a skill trainer's list",
+      "test": 53,
+      "needs": [
+        "0x00E0"
+      ],
+      "note": "The recordings that hold it keep only the start of the list, so a whole one is still needed."
+    },
+    {
+      "title": "Buy a skill from a trainer",
+      "test": 53,
+      "needs": [
+        "0x803B",
+        "0x00DC"
+      ]
+    },
+    {
+      "title": "Get a skill from a quest or a capture",
+      "test": 54,
+      "needs": [
+        "0x00DC"
+      ],
+      "note": "Whether it came from a quest, a capture or a trainer is seen in the examples."
+    },
+    {
+      "title": "Turn a hero's skill off or on",
+      "test": 55,
+      "needs": [
+        "0x8019"
+      ]
+    },
+    {
+      "title": "Unlock a skill for the account",
+      "test": 56,
+      "needs": [
+        "0x001C"
+      ]
+    },
+    {
+      "title": "Use a skill tome",
+      "test": 56,
+      "needs": [
+        "0x806D"
+      ]
+    },
+    {
+      "title": "Enter a guild hall with a PvP skill on the bar",
+      "test": 57,
+      "needs": []
+    },
+    {
+      "title": "Log out to the character list and pick another character",
+      "test": 15,
+      "needs": []
+    },
+    {
+      "title": "Watch another player change weapon and armor",
+      "test": 16,
+      "needs": []
+    },
+    {
+      "title": "Watch another player walk",
+      "test": 17,
+      "needs": []
+    },
+    {
+      "title": "Watch another player go out of sight",
+      "test": 18,
+      "needs": []
+    },
+    {
+      "title": "Hear another player talk, emote and whisper",
+      "test": 19,
+      "needs": []
+    },
+    {
+      "title": "Watch another player arrive and leave",
+      "test": 20,
+      "needs": []
+    },
+    {
+      "title": "Pick up what a party member dropped",
+      "test": 21,
+      "needs": []
+    },
+    {
+      "title": "Watch another player gain a level",
+      "test": 49,
+      "needs": []
+    }
+  ]
+}

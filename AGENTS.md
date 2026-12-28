@@ -292,6 +292,7 @@ the client is the judge rather than a test.
 | the skill system: the three layers of a skill, the client's skill record, the messages a cast sends, each source's model, and what is settled | `docs/port/28-skill-system.md` |
 | how the game works: the owner's rules and the evidence for them | `docs/game-rules.md` |
 | every other source, its local copy, and which question goes to which | `docs/research-sources.md`, `research/` |
+| what the recordings already hold, asked before a new one is asked for | `tools/recorder/`; `docs/port/05-tooling.md`, "Kryta Recorder"; its plan is `docs/port/37-kryta-recorder.md` |
 | the captures, and the index over them | `recordings/`, `recordings/README.md`, `recordings/index.jsonl` |
 | ASURA's recovered documents: history, not instruction | `docs/evidence/asura-history/` |
 | the settings reader | `common/src/Configuration/`, and `Json.rs` in it for the format |

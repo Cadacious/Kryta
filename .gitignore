@@ -26,6 +26,11 @@ __pycache__/
 *.dat
 tools/manage/manage.json
 
+# Kryta Recorder: which folders this machine reads, and its own build output (it is a
+# workspace of its own).
+/tools/recorder/catalog.json
+/tools/recorder/target
+
 # The world program's loopback control credential: a secret every local caller must present.
 # `cargo run -p worldserver --bin kryta-cli -- init-credential <file>` creates it, restricted to the
 # service user; it is never committed and never leaves the machine.
