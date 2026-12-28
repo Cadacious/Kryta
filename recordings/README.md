@@ -79,9 +79,9 @@ movement-sniff.log                                the client-side movement sniff
 
 ## Recordings without a description
 
-`tools/recorder/` finds out what a recording holds, and makes a copy without names and chat
-of one that was not cleaned. A recording from somebody else is committed only as such a copy. What the
-program records itself is `client/raw/recording-<YYYYMMDD>-<HHMMSS>.jsonl`.
+Kryta Recorder (`docs/port/05-tooling.md`) finds out what a recording holds, and makes a copy without
+names and chat of one that was not cleaned. Recordings people send are kept in the `Kryta-Recordings`
+repository. One is copied here, cleaned, when this tree's code or documents rely on it.
 
 ## The index
 

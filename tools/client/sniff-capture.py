@@ -99,7 +99,7 @@ from pathlib import Path
 
 #: Where the client-side injection lives by default. Overridable with ``--py4gw-root``
 #: or the ``PY4GW_STEALTH`` environment variable, because the path is per machine.
-DEFAULT_PY4GW_ROOT = r"C:\Users\Apo\Py4GW_Stealth"
+DEFAULT_PY4GW_ROOT = str(Path.home() / "Py4GW_Stealth")
 
 #: This repository, so the default capture lands in the recording archive
 #: (recordings/client/feature/movement/, see recordings/README.md).
@@ -257,7 +257,7 @@ def exe_identity(exe_path: str | None) -> dict:
 # --------------------------------------------------------------------------- #
 
 class Control:
-    """The folder a program steers this capture through (`tools/recorder/src/recorder.rs`).
+    """The folder a program steers this capture through (Kryta Recorder's `recorder.rs`).
 
     The program writes ``alive`` every second, ``stop`` once, and a line in ``notes.txt`` for each
     note. This tool writes ``status.json``. When ``alive`` goes stale the program is gone, and the
