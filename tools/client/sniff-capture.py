@@ -259,17 +259,24 @@ def exe_identity(exe_path: str | None) -> dict:
 class Control:
     """The folder a program steers this capture through (Kryta Recorder's `recorder.rs`).
 
-    The program writes ``alive`` every second, ``stop`` once, and a line in ``notes.txt`` for each
-    note. This tool writes ``status.json``. When ``alive`` goes stale the program is gone, and the
-    capture ends by itself so that no hook stays in the client.
+    The program counts up in ``alive`` every second, writes ``stop`` once, and a
+    line in ``notes.txt`` for each note. ``about.txt`` is text about the whole recording, read at its end. This tool writes ``status.json``. When the count in ``alive`` stands still the program is
+    gone, and the capture ends by itself so that no hook stays in the client. The count is what is
+    looked at and not the file's time: writing an empty file again leaves its time as it was, which
+    ended every recording after 30 seconds (2026-12-28).
     """
 
-    STALE_SECONDS = 30.0
+    STALE_SECONDS = 120.0
+    # Longer than this between two looks, this process was not running: the machine slept.
+    SLEPT_SECONDS = 5.0
 
     def __init__(self, folder: Path) -> None:
         self.folder = folder
         self.notes_read = 0
         self.last_status = 0.0
+        self.sign = b""
+        self.sign_at = 0.0
+        self.looked_at = float("-inf")
 
     def status(self, state: str, messages: int = 0, file: Path | None = None, error: str = "") -> None:
         text = json.dumps({"state": state, "messages": messages, "file": str(file or ""), "error": error})
@@ -285,9 +292,23 @@ class Control:
         if (self.folder / "stop").exists():
             return True
         try:
-            return time.time() - (self.folder / "alive").stat().st_mtime > self.STALE_SECONDS
-        except OSError:
+            sign = (self.folder / "alive").read_bytes()
+        except FileNotFoundError:
             return True
+        except OSError:  # it is being written; the next look reads it
+            sign = self.sign
+        now = time.monotonic()
+        if sign != self.sign or now - self.looked_at > self.SLEPT_SECONDS:
+            self.sign, self.sign_at = sign, now
+        self.looked_at = now
+        return now - self.sign_at > self.STALE_SECONDS
+
+    def about(self) -> str:
+        """What the person wrote down about the whole recording: a checklist, or anything else."""
+        try:
+            return (self.folder / "about.txt").read_text(encoding="utf-8", errors="replace").strip()
+        except OSError:
+            return ""
 
     def new_notes(self) -> list[str]:
         try:
@@ -654,6 +675,9 @@ def run_capture(args) -> int:
             # block, every capture that held a packet ended in
             # `ValueError: I/O operation on closed file` instead of its last record (measured
             # 2026-11-01: a 344-packet capture of the patched client lost its summary that way).
+            about = control.about() if control else ""
+            if about:
+                write_record(handle, {"record": "about", "text": about})
             if counts:
                 write_record(handle, {
                     "record": "summary",
@@ -759,11 +783,18 @@ def run_self_test() -> int:
         check("a capture nobody steers any more stops", control.should_stop())
         (folder / "alive").write_text("")
         check("a steered capture goes on", not control.should_stop())
+        control.sign_at -= control.STALE_SECONDS + 1
+        check("a program that is gone ends the capture", control.should_stop())
+        (folder / "alive").write_text("1")
+        check("a program that counts on keeps it going", not control.should_stop())
         (folder / "notes.txt").write_bytes(b"first\nhalf a li")
         check("a note is read once it is whole", control.new_notes() == ["first"])
         with (folder / "notes.txt").open("ab") as handle:
             handle.write(b"ne\n")
         check("each note is read once", control.new_notes() == ["half a line"])
+        check("no text about the recording is fine", control.about() == "")
+        (folder / "about.txt").write_text("- one\n- two\n", encoding="utf-8")
+        check("the text about the recording is read whole", control.about() == "- one\n- two")
         control.status("recording", 3)
         check("the status is readable JSON",
               json.loads((folder / "status.json").read_text())["messages"] == 3)
