@@ -327,6 +327,17 @@ impl DatabaseCharacters {
         }
     }
 
+    /// Whether another character has this name.
+    ///
+    /// Names are unique in the table (`idx_characters_name`), so a rename asks before it writes and
+    /// can say why it is refused.
+    pub fn name_in_use(&self, name: &str, uuid: &str) -> Result<bool, String> {
+        let reply = self.pool.lock().map_err(|_| "the character database pool is poisoned".to_string())?.query_reply(
+            "SELECT 1 FROM \"characters\" WHERE \"name\" = $1 AND \"uuid\" <> $2",
+            vec![Param::Text(name.to_string()), Param::Text(uuid.to_string())]);
+        match reply.recv() { Ok(Ok(rows)) => Ok(!rows.is_empty()), Ok(Err(error)) => Err(error), Err(_) => Err("the character database is shutting down".to_string()) }
+    }
+
     /// Rename a character only within the account selected by the operator.
     pub fn rename_for_account(&self, account: &str, uuid: &str, name: &str) -> Result<bool, String> {
         let reply = self.pool.lock().map_err(|_| "the character database pool is poisoned".to_string())?.query_reply(

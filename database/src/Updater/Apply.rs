@@ -7,7 +7,9 @@
 //! - A file whose name is already recorded and whose hash matches is skipped.
 //! - A file whose name is recorded but whose hash does not match is **refused**, not re-applied:
 //!   the bytes an operator is running are not the bytes the database already had.
-//! - A file that is not recorded runs, and is recorded with its name, its sha1, its state, the
+//! - A file that is not recorded, but whose hash is recorded under a name no file has any more, was
+//!   renamed: its record takes the new name and nothing runs (`UpdateFetcher.cpp:304-333`).
+//! - Any other file that is not recorded runs, and is recorded with its name, its sha1, its state, the
 //!   time, and how long it took.
 //! - A file that fails stops the update. The reference stops the server rather than continue with a
 //!   database it could not bring up to date.
@@ -76,8 +78,33 @@ const ENSURE_HISTORY_TABLE: &str = "CREATE TABLE IF NOT EXISTS \"updates\" (\n  
 \"timestamp\" TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,\n  \
 \"speed\"     INTEGER      NOT NULL DEFAULT 0\n)";
 
+/// The advisory lock one updater holds on a database while it works: `KRYTA` in ASCII.
+const UPDATE_LOCK: i64 = 0x4B_52_59_54_41;
+
 /// Apply every file the database has not had, in the order given.
+///
+/// The login and the world programs both bring the login database up to date, and the supervisor
+/// starts them together, so each waits here until the other is done. The lock is the database's own
+/// and ends with the connection, so a program that dies holding it blocks nobody.
 pub fn apply(
+    connection: &mut crate::database::Connection,
+    files: &[UpdateFile],
+    log: &Log,
+) -> Result<UpdateSummary, ApplyError> {
+    connection
+        .batch_execute(&format!("SELECT pg_advisory_lock({UPDATE_LOCK})"))
+        .map_err(ApplyError::Unreachable)?;
+    let applied = apply_waiting(connection, files, log);
+    let unlocked = connection
+        .batch_execute(&format!("SELECT pg_advisory_unlock({UPDATE_LOCK})"))
+        .map_err(ApplyError::Unreachable);
+    let summary = applied?;
+    unlocked?;
+    Ok(summary)
+}
+
+/// [`apply`], once no other program is updating this database.
+fn apply_waiting(
     connection: &mut crate::database::Connection,
     files: &[UpdateFile],
     log: &Log,
@@ -88,7 +115,7 @@ pub fn apply(
         .batch_execute(ENSURE_HISTORY_TABLE)
         .map_err(ApplyError::Unreachable)?;
 
-    let recorded = read_recorded(connection)?;
+    let mut recorded = read_recorded(connection)?;
     let mut summary = UpdateSummary::default();
 
     for file in files {
@@ -101,6 +128,20 @@ pub fn apply(
                 continue;
             }
             return Err(ApplyError::Modified(file.path.clone(), existing.clone(), hash));
+        }
+
+        if let Some(old) = renamed_from(&recorded, files, &hash) {
+            connection
+                .rename_update(&old, &file.name())
+                .map_err(ApplyError::Unreachable)?;
+            log.out(
+                LogLevel::Info,
+                "sql.updates",
+                format!("Renaming update \"{old}\" to \"{}\".", file.name()),
+            );
+            recorded.remove(&old);
+            summary.skipped += 1;
+            continue;
         }
 
         let started = Instant::now();
@@ -123,6 +164,21 @@ pub fn apply(
     }
 
     Ok(summary)
+}
+
+/// The recorded name of a file that has a new name: the same hash, under a name no file has now. When
+/// the old file is still there the new one is a copy, and it is a file of its own.
+fn renamed_from(
+    recorded: &BTreeMap<String, String>,
+    files: &[UpdateFile],
+    hash: &str,
+) -> Option<String> {
+    recorded
+        .iter()
+        .find(|(name, had)| {
+            had.eq_ignore_ascii_case(hash) && !files.iter().any(|file| file.name() == **name)
+        })
+        .map(|(name, _)| name.clone())
 }
 
 /// What the database says it has already had.
@@ -217,6 +273,22 @@ mod tests {
         // The same text hashes the same way, and a different text does not.
         assert_eq!(hash, sha1_hex("CREATE TABLE t (x int);\n"));
         assert_ne!(hash, sha1_hex("CREATE TABLE t (x int); \n"));
+    }
+
+    #[test]
+    fn a_renamed_file_is_known_by_its_hash_and_a_copy_is_a_new_file() {
+        let file = |name: &str| UpdateFile {
+            path: PathBuf::from(name),
+            state: crate::updater::UpdateState::Released,
+        };
+        let recorded = BTreeMap::from([("old.sql".to_string(), "AB12".to_string())]);
+
+        let renamed = [file("0001-new.sql")];
+        assert_eq!(renamed_from(&recorded, &renamed, "ab12"), Some("old.sql".to_string()));
+        assert_eq!(renamed_from(&recorded, &renamed, "CD34"), None, "other bytes");
+
+        let copied = [file("0001-new.sql"), file("old.sql")];
+        assert_eq!(renamed_from(&recorded, &copied, "AB12"), None, "the old file is still there");
     }
 
     #[test]

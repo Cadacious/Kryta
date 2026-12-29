@@ -137,7 +137,7 @@
   async function titles() {
     var data = await api.get("/content/titles");
     return h("div", { class: "stack" },
-      ui.banner("One sheet, the same for every player: no metric is recorded yet, so each title shows the rank zero gives it.", "info"),
+      ui.banner("One sheet, the same for every player: the points and ranks the pack states. What a player earns is not recorded yet.", "info"),
       ui.card(["Titles", h("span", { class: "muted", text: data.titles.length + " rows in the pack's titles.json" })], ui.table({
         columns: [
           { label: "Title", sort: function (row) { return row.name.toLowerCase(); }, value: function (row) { return h("b", { text: row.name }); } },

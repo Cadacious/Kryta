@@ -310,7 +310,7 @@ check is per character.
 
 | kind | made by | needs | stopped by |
 |---|---|---|---|
-| server wire capture | the world itself, when `CaptureFile` is set in `worldserver.json` (`game/src/Server/Capture.rs`) | a world restart to switch on; it overwrites its file | the world stopping |
+| server wire capture | the world itself, when `CaptureFile` is set in `config/machine.json`, from the panel's Settings (`game/src/Server/Capture.rs`) | a world restart to switch on; it overwrites its file | the world stopping |
 | client capture | `tools/client/sniff-capture.py`, through Py4GW Stealth | an elevated shell, a 32-bit Python, the Stealth checkout, and a running 32-bit client | its `--seconds` limit, or Ctrl+C in its own console |
 | fresh-character capture | `tools/client/capture-fresh-character.ps1`, which elevates itself and runs the script above with `--raw` | the same, and exactly one process named `Gw` | Ctrl+C in its window |
 
@@ -342,8 +342,8 @@ It does not elevate anything. The recordings area:
   `--out recordings/client/feature/<subject>/<subject>-<YYYYMMDD-HHMMSS>.jsonl` and a Copy button;
 - **gives the instructions beside it:** open an elevated PowerShell, paste, what the script prints,
   stop with Ctrl+C in that window and never close it, come back to the library;
-- **explains the server capture** on a second tab: set `CaptureFile`, restart the world, the file is
-  overwritten at each start. Instructions only;
+- **explains the server capture** on a second tab: change `CaptureFile` in Settings, restart the world, the
+  file is overwritten at each start. Instructions only;
 - **manages the files:** the library (`GET /api/v1/recordings`) walks `recordings/` and, for each
   `.jsonl` or `.log` file, gives its path, its source and kind from the folder scheme, its size, and
   from its header line the tool, layer, start and whether it is sanitised, and whether the index

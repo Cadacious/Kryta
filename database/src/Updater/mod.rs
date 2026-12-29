@@ -263,6 +263,38 @@ mod tests {
         assert!(error.to_string().contains("every name needs to be unique"));
     }
 
+    /// A new database gets every shipped file in name order, so a file that alters or refers to a table
+    /// comes after the file that creates it.
+    #[test]
+    fn a_shipped_table_is_created_before_it_is_altered() {
+        fn table_after(line: &str, words: &str) -> Option<String> {
+            let rest = &line[line.find(words)? + words.len()..];
+            rest.split('"').nth(1).map(str::to_string)
+        }
+        for database in ["db_auth", "db_characters", "db_world"] {
+            let base = Path::new("../data/sql/base").join(database);
+            let mut created: Vec<String> = Vec::new();
+            for file in collect_files(&base, UpdateState::Released).unwrap() {
+                let text = read_sql_update(&file.path).unwrap();
+                for line in text.lines().filter(|line| !line.trim_start().starts_with("--")) {
+                    if let Some(table) = table_after(line, "CREATE TABLE") {
+                        created.push(table);
+                        continue;
+                    }
+                    for words in ["ALTER TABLE", "REFERENCES"] {
+                        if let Some(table) = table_after(line, words) {
+                            assert!(
+                                created.contains(&table),
+                                "{database}/{} needs table {table} before any file creates it",
+                                file.name()
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn a_missing_directory_is_refused() {
         let dir = temp_dir("missing");

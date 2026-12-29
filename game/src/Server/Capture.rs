@@ -56,10 +56,14 @@ fn slot() -> &'static Mutex<Option<Capture>> {
 }
 
 /// Start capturing to `path`, once per process. An empty path is a no-op, and a second call is
-/// ignored: there is one capture per server run.
+/// ignored: there is one capture per server run. The folder it names is made when it is not there.
 pub fn install(path: &str) -> Result<(), String> {
     if path.is_empty() {
         return Ok(());
+    }
+    if let Some(folder) = std::path::Path::new(path).parent() {
+        std::fs::create_dir_all(folder)
+            .map_err(|error| format!("cannot create {}: {error}", folder.display()))?;
     }
     let file = std::fs::File::create(path).map_err(|error| format!("cannot create {path}: {error}"))?;
     let capture = Capture {
@@ -183,7 +187,8 @@ mod tests {
     fn a_capture_writes_a_header_record_and_one_line_per_message() {
         // The capture is process-wide, so this test takes it and gives it back.
         stop();
-        let path = path("records");
+        let folder = path("folder").with_extension("");
+        let path = folder.join("records.jsonl");
         install(path.to_str().expect("a path")).expect("the capture installs");
         assert!(recording());
         record("StoC", 0x0099, &[0x99, 0x00, 0x00, 0x00, 0x94, 0x00, 0x00, 0x00]);
@@ -191,7 +196,7 @@ mod tests {
         flush();
         let text = std::fs::read_to_string(&path).expect("the capture reads");
         stop();
-        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_dir_all(&folder);
 
         let lines: Vec<&str> = text.lines().collect();
         assert_eq!(lines.len(), 3, "a header record and two messages: {text}");

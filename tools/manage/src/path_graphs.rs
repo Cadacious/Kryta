@@ -69,7 +69,19 @@ pub fn inspect(path: &str) -> Result<Inspection, String> {
     })
 }
 
-/// Import one selected map and replace only its graph in the portable cache.
+/// Put one map's graph into the cache's list.
+///
+/// Several maps share one archive file, and the file is what the world looks a graph up by
+/// (`PathGraphs::from_dump`), so every map listed with that file gets the same new graph.
+fn replace(graphs: &mut Vec<DumpedGraph>, map_id: i32, file_id: u32, data: PathStaticData) {
+    graphs.retain(|graph| graph.map_id != map_id);
+    for graph in graphs.iter_mut().filter(|graph| graph.map_file_id == file_id) {
+        graph.data = data.clone();
+    }
+    graphs.push(DumpedGraph { map_id, map_file_id: file_id, data });
+}
+
+/// Import one selected map and replace its graph in the portable cache.
 pub fn dump_map(
     cache_path: &str,
     archive_path: &str,
@@ -96,12 +108,7 @@ pub fn dump_map(
     let data = PathStaticData::import(&bytes)
         .map_err(|error| format!("map {} blob {file_id:#X} is not path data: {error}", map.id))?;
 
-    graphs.retain(|graph| graph.map_file_id != file_id && graph.map_id != map.id as i32);
-    graphs.push(DumpedGraph {
-        map_id: map.id as i32,
-        map_file_id: file_id,
-        data,
-    });
+    replace(&mut graphs, map.id as i32, file_id, data);
     let output = encode(&graphs);
     std::fs::write(cache_path, &output)
         .map_err(|error| format!("cannot write cache {cache_path}: {error}"))?;
@@ -117,6 +124,19 @@ pub fn dump_map(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_replaced_graph_leaves_the_maps_that_share_its_file() {
+        let graph = |map_id, map_file_id, traps_count| DumpedGraph {
+            map_id,
+            map_file_id,
+            data: PathStaticData { traps_count, ..Default::default() },
+        };
+        let mut graphs = vec![graph(146, 7, 1), graph(148, 7, 1), graph(33, 9, 1)];
+        let new = PathStaticData { traps_count: 5, ..Default::default() };
+        replace(&mut graphs, 148, 7, new);
+        assert_eq!(graphs, vec![graph(146, 7, 5), graph(33, 9, 1), graph(148, 7, 5)]);
+    }
 
     #[test]
     fn a_missing_cache_is_an_inspection_error() {

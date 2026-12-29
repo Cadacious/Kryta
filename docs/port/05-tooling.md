@@ -62,7 +62,8 @@ flushes when a connection ends and when the program stops, because the last fram
 a capture is for.
 
 ```powershell
-# in worldserver.json: "CaptureFile": { "value": "logs/session.jsonl" }
+# in config/machine.json, worldserver section: "CaptureFile": { "value": "logs/session.jsonl" }
+# (or the panel's Settings, World); then restart the world
 python tools/capture/read.py logs/session.jsonl --describe
 python tools/capture/read.py logs/session.jsonl --header 0x005D
 ```
@@ -196,7 +197,9 @@ It owns the control channel (`tools/supervisor/src/Control.rs`), a loopback line
 doing and told to restart one thing without a second owner of its processes. And it reads the
 reference's exit-code contract (`Main.cpp:434-439`): a world that exits `2` asked to be restarted, and
 this program - the restarter that comment names - starts it again, up to five times before stopping the
-stack. Health checks beyond the handshake are still not done, and the header says so.
+stack. A `restart <service>` whose service ends while it starts is answered at once with the last line
+of its standard error; the service is left as `exited <code>` and the rest of the stack stays up, so it
+can be restarted once its fault is corrected. `status` answers while a restart is waited for. Health checks beyond the handshake are still not done, and the header says so.
 
 **A service that is already running is attached to.** `stack.json` names a port for each service, and
 before a service starts the supervisor looks at it. If a listener is already there, it asks the

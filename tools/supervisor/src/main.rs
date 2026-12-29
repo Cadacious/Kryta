@@ -151,7 +151,11 @@ fn ensure_built(program: &str) -> Result<(), String> {
 /// executable file open and would make `cargo build` fail to replace it. The stack's first start
 /// does not get here for a service that is already running - it attaches to it instead
 /// ([`running_instance`]); this is the path of a restart, which replaces.
-fn start(service: &Service, lines: Sender<ServiceLine>) -> Result<Child, String> {
+///
+/// `errors` is where its standard error goes: the terminal itself at the stack's first start, because
+/// a fatal error must reach the terminal even if the child and supervisor exit immediately; a pipe at
+/// a restart, where the supervisor stays and passes each line on ([`pass_errors_on`]).
+fn start(service: &Service, lines: Sender<ServiceLine>, errors: Stdio) -> Result<Child, String> {
     take_port(service)?;
     ensure_built(&service.program)?;
     let exe = exe_of(&service.program);
@@ -161,8 +165,7 @@ fn start(service: &Service, lines: Sender<ServiceLine>) -> Result<Child, String>
         .env("KRYTA_STACK", "1")
         .stdin(if service.stdin { Stdio::inherit() } else { Stdio::null() })
         .stdout(Stdio::piped())
-        // A fatal error must reach the terminal even if the child and supervisor exit immediately.
-        .stderr(Stdio::inherit())
+        .stderr(errors)
         .spawn()
         .map_err(|error| format!("cannot start {}: {error}", service.name))?;
     let name = service.name.clone();
@@ -178,6 +181,33 @@ fn start(service: &Service, lines: Sender<ServiceLine>) -> Result<Child, String>
         }
     });
     Ok(child)
+}
+
+/// Print a child's standard error on this terminal, line by line, and hand each line back too.
+fn pass_errors_on(child: &mut Child) -> Receiver<String> {
+    let (send, errors) = channel();
+    if let Some(stderr) = child.stderr.take() {
+        std::thread::spawn(move || {
+            // Read to the end whoever listens: a full pipe would stop the service.
+            for line in BufReader::new(stderr).split(b'\n').map_while(Result::ok) {
+                let line = String::from_utf8_lossy(&line).trim_end().to_string();
+                eprintln!("{line}");
+                let _ = send.send(line);
+            }
+        });
+    }
+    errors
+}
+
+/// The last line a service that has ended wrote to its standard error.
+fn last_error(errors: &Receiver<String>) -> Option<String> {
+    let mut last = None;
+    while let Ok(line) = errors.recv_timeout(Duration::from_millis(500)) {
+        if !line.trim().is_empty() {
+            last = Some(line);
+        }
+    }
+    last
 }
 
 /// A service's port belongs to the stack.
@@ -501,6 +531,9 @@ fn stop_all(children: &mut [(Service, Child)]) {
 }
 
 /// Start one service again after a stop or a restart request, and wait for its READY line.
+///
+/// A service that ends while it starts is answered at once, with the last thing it wrote to its
+/// standard error, and its state says it exited.
 fn restart(
     service: &Service,
     children: &mut Vec<(Service, Child)>,
@@ -510,9 +543,17 @@ fn restart(
     tails: &mut Tails,
     logs: bool,
 ) -> Result<(), String> {
-    let child = start(service, lines.clone())?;
     state_word(state, &service.name, "restarting");
+    let mut child = match start(service, lines.clone(), Stdio::piped()) {
+        Ok(child) => child,
+        Err(error) => {
+            state_word(state, &service.name, "not started");
+            return Err(error);
+        }
+    };
+    let errors = pass_errors_on(&mut child);
     children.push((service.clone(), child));
+    let running = children.len() - 1;
     let deadline = Instant::now() + READY_TIMEOUT;
     while Instant::now() < deadline {
         match received.recv_timeout(Duration::from_millis(200)) {
@@ -525,6 +566,15 @@ fn restart(
             }
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+        if let Ok(Some(status)) = children[running].1.try_wait() {
+            let code = status.code().unwrap_or(1);
+            report(&service.name, &format!("exited with {status} while starting"));
+            state_word(state, &service.name, &format!("exited {code}"));
+            return Err(match last_error(&errors) {
+                Some(line) => format!("{} did not start: {line}", service.name),
+                None => format!("{} did not start: it exited with {code}", service.name),
+            });
         }
     }
     state_word(state, &service.name, "restarted, no READY line");
@@ -675,7 +725,7 @@ fn main() -> std::process::ExitCode {
                 attached.insert(service.name.clone(), pid);
                 Ok(())
             }
-            Ok(None) => start(service, lines.clone()).map(|child| children.push((service.clone(), child))),
+            Ok(None) => start(service, lines.clone(), Stdio::inherit()).map(|child| children.push((service.clone(), child))),
             Err(error) => Err(error),
         };
         if let Err(error) = started {
@@ -766,7 +816,15 @@ fn main() -> std::process::ExitCode {
                             attached.remove(&name);
                             match restart(&service, &mut children, &lines, &received, &state, &mut tails, logs) {
                                 Ok(()) => format!("restarted {name}"),
-                                Err(error) => error,
+                                Err(error) => {
+                                    // The operator asked, and is told. A service that did not start
+                                    // is left as a stopped one, so the rest of the stack stays up
+                                    // and it can be restarted once its fault is corrected.
+                                    children.retain_mut(|(running, child)| {
+                                        running.name != name || matches!(child.try_wait(), Ok(None))
+                                    });
+                                    format!("err: {error}")
+                                }
                             }
                         }
                     }

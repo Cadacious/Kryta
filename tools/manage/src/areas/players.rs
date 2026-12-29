@@ -400,6 +400,9 @@ fn rename(manage: &Manage, call: &Call) -> Reply {
     }
     let characters = manage.characters()?;
     let (account_uuid, _) = find(characters, uuid)?;
+    if characters.name_in_use(&name, uuid).map_err(database_error)? {
+        return Err(bad("That player name is already in use."));
+    }
     match characters.rename_for_account(&account_uuid, uuid, &name) {
         Ok(true) => {
             manage.say(format!("player {uuid}: renamed to {name}"));

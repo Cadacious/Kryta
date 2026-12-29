@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 /// The campaign a character was made in, as the client and the row's own comment name it.
 /// `characters.campaign`: 0 none (a PvP character), 1 Prophecies, 2 Factions, 3 Nightfall,
-/// 4 Eye of the North (`data/sql/base/db_characters/characters.sql`).
+/// 4 Eye of the North (`data/sql/base/db_characters/0001-characters.sql`).
 pub const CAMPAIGNS: [(u8, &str); 5] = [
     (0, "None (PvP)"),
     (1, "Prophecies"),

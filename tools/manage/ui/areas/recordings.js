@@ -99,15 +99,15 @@
 
   function recordServer() {
     return ui.card("Record the server", [
-      h("p", { class: "muted", text: "The world can write every game message it sends and receives, in both directions, to a file. It needs no elevation - only a setting and a restart. The panel does not edit settings, so this is done by hand." }),
+      h("p", { class: "muted", text: "The world can write every game message it sends and receives, in both directions, to a file. It needs no elevation - only a setting and a restart." }),
       h("br"),
       ui.steps([
-        { title: "Name the file in worldserver.json", text: "Set CaptureFile to a path. The file holds payloads unsanitised, so use a scratch path or a path under recordings/ you will not commit.",
-          extra: ui.copy("\"CaptureFile\": {\n  \"value\": \"logs/world-capture.jsonl\"\n}") },
+        { title: "Name the file", text: "In Settings, under World, change CaptureFile to a path such as this one. The file holds payloads unsanitised, so use a scratch path or a path under recordings/ you will not commit.",
+          extra: [ui.copy("logs/world-capture.jsonl"), ui.button("Open settings", function () { Kryta.go("#/settings"); }, "small")] },
         { title: "Restart the world", text: "The setting is read once, at start-up.",
           extra: ui.button("Open services", function () { Kryta.go("#/services"); }, "small") },
         { title: "Play the thing you want recorded", text: "Every connection is written to the one file. Starting the world again overwrites it, so copy it away before the next restart." },
-        { title: "Switch it off", text: "Set CaptureFile back to an empty value and restart the world again." }
+        { title: "Switch it off", text: "Make CaptureFile empty again in Settings and restart the world." }
       ])]);
   }
 

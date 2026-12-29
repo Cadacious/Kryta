@@ -184,8 +184,8 @@ fn worlds(manage: &Manage, _: &Call) -> Reply {
 
 /// `GET /api/v1/content/titles`: the pack's title rows and the metric catalogue.
 ///
-/// This is one sheet, the same for every player: no metric is recorded yet, so every value is the
-/// platform's zero and every title shows the rank zero gives it. It is content, not a player's
+/// This is one sheet, the same for every player: the title rows are the pack's stated points and
+/// ranks, and no metric is recorded yet, so every metric is the platform's zero. It is content, not a player's
 /// progress, which is why it lives here and not on a player's page.
 fn titles(manage: &Manage, _: &Call) -> Reply {
     let pack_path = manage.world_pack_path().map_err(unavailable)?;

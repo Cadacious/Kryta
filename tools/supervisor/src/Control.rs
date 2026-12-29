@@ -13,7 +13,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 /// What the supervisor calls each service: `starting`, `up on <port>`, `restarting`, `stopped`,
-/// `exited <code>`, `no READY line`.
+/// `exited <code>`, `not started`, `no READY line`.
 pub type State = std::sync::Arc<std::sync::Mutex<BTreeMap<String, String>>>;
 
 /// How a control thread asks the supervisor's own loop to act. The loop owns the children, so the
@@ -38,8 +38,11 @@ pub struct Request {
     pub reply: mpsc::Sender<String>,
 }
 
-/// How long a client waits for its answer.
-const REPLY_TIMEOUT: Duration = Duration::from_secs(20);
+/// How long the channel waits for the supervisor's loop to act.
+const REPLY_TIMEOUT: Duration = Duration::from_secs(18);
+/// How long a client waits: longer than the channel, so it reads the channel's own words for a wait
+/// that ran out. The panel's own wait is the same by default (`SupervisorTimeoutSeconds`).
+const CLIENT_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// Bind the channel on loopback and answer requests on it. Answers the port it bound, which is the
 /// port the caller asked for unless it asked for `0`.
@@ -54,7 +57,9 @@ pub fn serve(port: u16, state: State, send: mpsc::Sender<Request>) -> Result<u16
         .name("supervisor-control".into())
         .spawn(move || {
             for stream in listener.incoming().flatten() {
-                handle(stream, &state, &send);
+                // Each request has its own thread, so `status` answers while a restart is waited for.
+                let (state, send) = (State::clone(&state), send.clone());
+                std::thread::spawn(move || handle(stream, &state, &send));
             }
         })
         .map_err(|error| format!("the control thread cannot start: {error}"))?;
@@ -121,7 +126,7 @@ pub fn request(port: u16, line: &str) -> Result<String, String> {
     let mut stream = TcpStream::connect_timeout(&SocketAddrV4::new(Ipv4Addr::LOCALHOST, port).into(), Duration::from_secs(5))
         .map_err(|error| format!("no supervisor is listening on 127.0.0.1:{port}: {error}"))?;
     stream
-        .set_read_timeout(Some(REPLY_TIMEOUT))
+        .set_read_timeout(Some(CLIENT_TIMEOUT))
         .map_err(|error| error.to_string())?;
     writeln!(stream, "{}", line.trim()).map_err(|error| format!("the request failed: {error}"))?;
     stream.flush().map_err(|error| error.to_string())?;
@@ -204,6 +209,19 @@ mod tests {
             "one line per service, and the client reads all of them"
         );
         assert!(request(port, "nonsense").is_err(), "a line that is not a verb is an error");
+    }
+
+    #[test]
+    fn status_answers_while_an_action_is_waited_for() {
+        let (send, requests) = mpsc::channel();
+        let port = serve(0, state(), send).expect("the channel binds");
+        let asked = std::thread::spawn(move || request(port, "restart world"));
+        let waiting = requests.recv().expect("the restart arrives");
+
+        assert_eq!(request(port, "status").expect("status answers"), "auth: up on 6112\nworld: up on 6113");
+
+        waiting.reply.send("err: world did not start: no map pack".into()).unwrap();
+        assert_eq!(asked.join().unwrap().unwrap_err(), "err: world did not start: no map pack");
     }
 
     #[test]

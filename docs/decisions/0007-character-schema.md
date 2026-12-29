@@ -10,7 +10,7 @@ The creation screen's confirm produces a character. Where does one live, and wha
 ## The decision
 
 A character is a row in `kryta_characters.characters`, created by
-`data/sql/base/db_characters/characters.sql`. The columns are exactly the fields the messages this tree
+`data/sql/base/db_characters/0001-characters.sql`. The columns are exactly the fields the messages this tree
 already sends read, and nothing else:
 
 | column | read by |

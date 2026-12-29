@@ -78,8 +78,8 @@ impl Manage {
         )
         .map_err(|error| format!("the supervisor at {address}: {error}"))?;
         let answer = answer.trim().to_string();
-        if answer.starts_with("err:") {
-            return Err(answer);
+        if let Some(refused) = answer.strip_prefix("err:") {
+            return Err(refused.trim().to_string());
         }
         Ok(answer)
     }

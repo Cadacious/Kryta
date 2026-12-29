@@ -33,7 +33,7 @@
       var dump = ui.form({
         submit: "Dump map into the cache",
         fields: [{ name: "map_id", label: "Map id", type: "number", min: 0, placeholder: "148", full: true,
-          hint: "Replaces only this map's graph, read from the client archive MapArchiveFile names." }],
+          hint: "Reads this map's graph from the client archive MapArchiveFile names. Maps that share its archive file get the same graph." }],
         onSubmit: async function (values) {
           var result = await api.post("/navigation/dump", values);
           ui.toast("Map " + result.map_id + " dumped: " + result.graph_count + " graphs, " + fmt.bytes(result.bytes) + ".");

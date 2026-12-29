@@ -195,6 +195,23 @@ impl Connection {
             .map_err(|error| format!("cannot record the applied update '{name}': {error}"))
     }
 
+    /// Give the record of an applied file the name the file has now.
+    ///
+    /// Reference: `UpdateFetcher::RenameEntry` (`UpdateFetcher.cpp:471-490`): the target's record goes
+    /// first, then the old record takes its name.
+    pub fn rename_update(&mut self, from: &str, to: &str) -> Result<(), String> {
+        self.client
+            .execute("DELETE FROM \"updates\" WHERE \"name\" = $1", &[&to])
+            .and_then(|_| {
+                self.client.execute(
+                    "UPDATE \"updates\" SET \"name\" = $1 WHERE \"name\" = $2",
+                    &[&to, &from],
+                )
+            })
+            .map(|_| ())
+            .map_err(|error| format!("cannot rename the applied update '{from}' to '{to}': {error}"))
+    }
+
     /// Whether the server still answers.
     ///
     /// Reference: the ping the reference runs on `MaxPingTime` to keep a connection from going

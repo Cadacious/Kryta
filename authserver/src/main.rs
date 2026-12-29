@@ -337,8 +337,8 @@ fn write_pid_file(config: &Config, log: &Log) -> Result<(), String> {
     Ok(())
 }
 
-/// Stage 5: open the login database, write the first game account when the table is empty, and
-/// bring the schema up to date.
+/// Stage 5: open the login database, bring the schema up to date, and write the first game account
+/// when the table is empty.
 ///
 /// Reference: `StartDB()` - a `DatabaseLoader` on the Login database, then the pool's own line,
 /// `Started auth database connection pool.` `DatabaseLoader loader("server.authserver");
@@ -379,7 +379,6 @@ fn open_login_database(config: &mut Config, log: &Log) -> Result<LoginDatabase, 
     let schema = std::path::Path::new("data/sql/base/db_auth");
     let files = collect_files(schema, UpdateState::Released)
         .map_err(|error| format!("the login schema at {} is not readable: {error}", schema.display()))?;
-    bootstrap_first_account(config, log, &mut login)?;
     let summary = login.apply_updates(&files, log)?;
     log.out(
         LogLevel::Info,
@@ -389,6 +388,9 @@ fn open_login_database(config: &mut Config, log: &Log) -> Result<LoginDatabase, 
             summary.updated, summary.skipped
         ),
     );
+
+    // After the schema: a new database has no account table before it.
+    bootstrap_first_account(config, log, &mut login)?;
 
     log.out(
         LogLevel::Info,

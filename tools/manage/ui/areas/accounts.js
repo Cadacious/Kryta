@@ -115,11 +115,14 @@
     var access = data.access.length
       ? ui.kv(data.access.map(function (row) { return [realmName(row.realm), levelName(row.level)]; }))
       : h("p", { class: "muted", text: "No level row: a player on every world." });
+    // The form starts at what the account has: its level on every world, else on the first world listed.
+    var current = data.access.filter(function (row) { return row.realm === -1; })[0] ||
+      data.access[0] || { level: 0, realm: -1 };
     var security = ui.form({
       submit: "Set level",
       fields: [
-        { name: "level", label: "Security level", type: "select", options: levels, value: "0" },
-        { name: "realm", label: "World (-1 for every world)", type: "number", value: -1,
+        { name: "level", label: "Security level", type: "select", options: levels, value: String(current.level) },
+        { name: "realm", label: "World (-1 for every world)", type: "number", value: current.realm,
           hint: "A world playing this account reads the new level at its next connection, which every map change makes." }
       ],
       onSubmit: async function (values) {
