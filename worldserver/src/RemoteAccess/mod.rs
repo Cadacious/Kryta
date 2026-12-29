@@ -42,7 +42,11 @@ impl Server {
         let thread = std::thread::Builder::new().name("world-control".into()).spawn(move || {
             while !stopping.load(Ordering::Relaxed) {
                 match listener.accept() {
-                    Ok((stream, _)) => serve(stream, &credential, timeout, &sender),
+                    // On Windows an accepted socket takes the listener's non-blocking mode; the reads
+                    // below wait, up to the timeout.
+                    Ok((stream, _)) => if stream.set_nonblocking(false).is_ok() {
+                        serve(stream, &credential, timeout, &sender);
+                    },
                     Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                         std::thread::sleep(Duration::from_millis(25));
                     }
@@ -345,6 +349,46 @@ mod tests {
         assert_eq!(status, 503, "{body}");
         assert_eq!(body["error"]["code"], "unknown_completion");
         assert_eq!(body["error"]["message"], "world response timed out; completion is unknown");
+    }
+
+    /// Through the running listener, not `pair`: on Windows an accepted socket takes the listener's
+    /// non-blocking mode, and PowerShell sends the body after the headers.
+    #[cfg(windows)]
+    #[test]
+    fn a_body_that_arrives_after_the_headers_is_waited_for() {
+        let file = std::env::temp_dir().join(format!("kryta-control-test-{}", std::process::id()));
+        std::fs::write(&file, CREDENTIAL).unwrap();
+        restrict(&file);
+        let (sender, receiver) = mpsc::sync_channel::<Request>(1);
+        let server = Server::start(0, &file, Duration::from_secs(5), sender);
+        let _ = std::fs::remove_file(&file);
+        let server = server.unwrap();
+        let world = std::thread::spawn(move || {
+            if let Ok(request) = receiver.recv_timeout(Duration::from_secs(5)) {
+                let _ = request.reply.send(Ok("done".into()));
+            }
+        });
+        let request = request(Some(CREDENTIAL), &body("server info"));
+        let (head, body) = request.split_at(request.find("\r\n\r\n").unwrap() + 4);
+        let mut client = TcpStream::connect((Ipv4Addr::LOCALHOST, server.port())).unwrap();
+        client.write_all(head.as_bytes()).unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        let _ = client.write_all(body.as_bytes());
+        let mut response = String::new();
+        let _ = client.read_to_string(&mut response);
+        server.stop();
+        world.join().unwrap();
+        assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+    }
+
+    /// Leave the file to this user alone, as `kryta-cli init-credential` does.
+    #[cfg(windows)]
+    fn restrict(path: &Path) {
+        let script = r#"$ErrorActionPreference='Stop'; $p=$env:KRYTA_CONTROL_FILE; $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User; $a=Get-Acl -LiteralPath $p; $a.SetAccessRuleProtection($true,$false); $a.SetOwner($sid); $a.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($sid,'FullControl','Allow'))); Set-Acl -LiteralPath $p -AclObject $a"#;
+        let status = std::process::Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-Command", script])
+            .env("KRYTA_CONTROL_FILE", path).status().unwrap();
+        assert!(status.success());
     }
 
     #[test]

@@ -30,7 +30,7 @@ use database::updater::{collect_files, UpdateState};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::atomic::AtomicBool;
-use std::sync::mpsc::Receiver;
+use std::sync::mpsc::{Receiver, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
@@ -88,6 +88,11 @@ fn run(args: &[String]) -> Result<game::world::ExitCode, String> {
     // Stage 7. Reference: `sWorld->SetInitialWorldSettings()`.
     let LoadedWorld { world, realm } = load_world(&config, &log, scripts, &databases)?;
 
+    // The control endpoint starts before the listener, so a world that cannot offer it stops before it
+    // says READY. Reference: `ACSoapThread`, started before the listener (`Main.cpp:340-348`).
+    let (command_sender, command_receiver) = open_command_queue(&config)?;
+    let control = start_control(&config, &log, &command_sender)?;
+
     // Stage 8. Reference: `sWorldSocketMgr.StartWorldNetwork(*ioContext, worldListener, worldPort,
     // networkThreads)`.
     let listener = read_listener_settings(&config)?;
@@ -97,7 +102,7 @@ fn run(args: &[String]) -> Result<game::world::ExitCode, String> {
     world.on_startup();
 
     // Reference: Main.cpp:400-408 and CliRunnable.cpp:231: submit to the world update.
-    let (control, command_receiver) = start_console_and_control(&config, &log)?;
+    start_console(&config, &log, command_sender)?;
 
     // The world's loop: `WorldUpdateLoop` (`Main.cpp:584-620`).
     let world_loop = start_world_loop(
@@ -885,38 +890,52 @@ fn announce_ready(log: &Log, listener: &ListenerSettings, bound: u16, realm: u32
     log.out(LogLevel::Info, "server.worldserver", ready);
 }
 
-/// Start the console and, when `Control.Enable` asks for it, the local control endpoint; answer the
-/// endpoint and the queue the world loop drains.
-///
-/// Reference: Main.cpp:400-408 and CliRunnable.cpp:231: submit to the world update. The control
-/// endpoint stands where the reference's `ACSoapThread` does: JSON on loopback instead of SOAP
-/// (`RemoteAccess/mod.rs`, `ACSoap.cpp:81-140`).
-fn start_console_and_control(
+/// Open the queue the console and the control endpoint put command lines on and the world loop drains.
+fn open_command_queue(
     config: &Config,
-    log: &Log,
-) -> Result<(Option<remote_access::Server>, Receiver<command_line::Request>), String> {
-    let console_enabled = read_bool(config, "Console.Enable", true)?;
+) -> Result<(SyncSender<command_line::Request>, Receiver<command_line::Request>), String> {
     let queue_capacity = read::<usize>(config, "Console.QueueCapacity", 64)?;
     if queue_capacity == 0 { return Err("Console.QueueCapacity must be greater than zero".into()); }
-    let (command_sender, command_receiver) = std::sync::mpsc::sync_channel(queue_capacity);
-    let console = console_enabled && command_line::start(command_sender.clone());
+    Ok(std::sync::mpsc::sync_channel(queue_capacity))
+}
+
+/// Start the local control endpoint when `Control.Enable` asks for it.
+///
+/// It stands where the reference's `ACSoapThread` does: JSON on loopback instead of SOAP
+/// (`RemoteAccess/mod.rs`, `ACSoap.cpp:81-140`). A line it queues before the world loop runs waits
+/// for the loop's first turn.
+fn start_control(
+    config: &Config,
+    log: &Log,
+    command_sender: &SyncSender<command_line::Request>,
+) -> Result<Option<remote_access::Server>, String> {
     let (control_enabled, _) = config.value_bool("Control.Enable", false).map_err(|error| error.to_string())?;
-    let control = if control_enabled {
-        let (port, _) = config.value::<u16>("Control.Port", 7878).map_err(|error| error.to_string())?;
-        let (path, _) = config.value_string("Control.CredentialFile", "").map_err(|error| error.to_string())?;
-        let (timeout, _) = config.value::<u64>("Control.TimeoutSeconds", 5).map_err(|error| error.to_string())?;
-        if path.is_empty() || timeout == 0 { return Err("Control requires a credential file and positive timeout".into()); }
-        let server = remote_access::Server::start(port, std::path::Path::new(&path), std::time::Duration::from_secs(timeout), command_sender.clone())?;
-        log.out(LogLevel::Info, "server.worldserver", format!("Local world control listening on 127.0.0.1:{port}."));
-        Some(server)
-    } else { None };
-    drop(command_sender);
+    if !control_enabled { return Ok(None); }
+    let (port, _) = config.value::<u16>("Control.Port", 7878).map_err(|error| error.to_string())?;
+    let (path, _) = config.value_string("Control.CredentialFile", "").map_err(|error| error.to_string())?;
+    let (timeout, _) = config.value::<u64>("Control.TimeoutSeconds", 5).map_err(|error| error.to_string())?;
+    if path.is_empty() || timeout == 0 { return Err("Control requires a credential file and positive timeout".into()); }
+    let server = remote_access::Server::start(port, std::path::Path::new(&path), std::time::Duration::from_secs(timeout), command_sender.clone())?;
+    log.out(LogLevel::Info, "server.worldserver", format!("Local world control listening on 127.0.0.1:{port}."));
+    Ok(Some(server))
+}
+
+/// Start the console when `Console.Enable` asks for it.
+///
+/// Reference: `CliThread`, started after `OnStartup` (Main.cpp:400-408, CliRunnable.cpp:231).
+fn start_console(
+    config: &Config,
+    log: &Log,
+    command_sender: SyncSender<command_line::Request>,
+) -> Result<(), String> {
+    let console_enabled = read_bool(config, "Console.Enable", true)?;
+    let console = console_enabled && command_line::start(command_sender);
     log.out(LogLevel::Info, "server.worldserver", if console {
         "World console enabled."
     } else {
         "World console unavailable or disabled."
     });
-    Ok((control, command_receiver))
+    Ok(())
 }
 
 /// Start the world's update loop on its own thread.

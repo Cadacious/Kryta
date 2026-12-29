@@ -47,7 +47,8 @@ interactive terminal, it starts the embedded console. Supervised non-interactive
 `worldserver` reads `Control.Enable` (default `false`), `Control.Port` (default `7878`, always bound to
 `127.0.0.1`), `Control.CredentialFile` (default empty) and `Control.TimeoutSeconds` (default `5`, must be
 positive): the local control endpoint a separate manager or CLI asks for world operations. It refuses to
-start when enabled without a credential file or with a non-positive timeout. `tools/manage` reaches it
+start when enabled without a credential file or with a non-positive timeout, and the world then stops with the
+reason before it says `READY`. `tools/manage` reaches it
 through its own `ControlPort`, `ControlCredentialFile` and `ControlTimeoutSeconds`; the credential file is
 created on this machine with `cargo run -p worldserver --bin kryta-cli -- init-credential <file>`, which
 also restricts it to the service user. Neither program logs the credential.
