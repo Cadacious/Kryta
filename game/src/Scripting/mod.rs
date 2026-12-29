@@ -101,19 +101,21 @@ pub trait CommandScript: ScriptObject + Send {
 /// Where a player's chat line goes: AzerothCore tells its hooks apart by the receiver's type - none, a
 /// `Group`, a `Channel` (`PlayerScript.h:689-741`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ChatTarget {
+pub enum ChatTarget<'a> {
     /// `CHAT_MSG_SAY`: All chat.
     Say,
     /// `CHAT_MSG_PARTY`: Team chat.
     Party,
     /// `CHAT_MSG_CHANNEL`, by the channel's name: Trade.
     Channel(&'static str),
+    /// `CHAT_MSG_WHISPER`, by the receiver's name (`PlayerScript.h`, the private form).
+    Whisper(&'a str),
 }
 
 /// A script that answers a player's moments.
 ///
 /// Reference: `class PlayerScript` (`ScriptDefines/PlayerScript.h`). **Ported thin, and said so:** of its
-/// hooks only `OnPlayerCanUseChat`, whose private and guild forms wait for whispers and guilds.
+/// hooks only `OnPlayerCanUseChat`, whose guild form waits for guilds.
 pub trait PlayerScript: ScriptObject + Send {
     /// A player is about to speak; `false` stops the line (`OnPlayerCanUseChat`, `PlayerScript.h:689-741`).
     fn on_player_can_use_chat(
@@ -121,7 +123,7 @@ pub trait PlayerScript: ScriptObject + Send {
         _world: &crate::world::World,
         _log: &common::logging::Log,
         _player: &str,
-        _target: ChatTarget,
+        _target: ChatTarget<'_>,
         _msg: &str,
     ) -> bool {
         true
@@ -265,7 +267,7 @@ impl ScriptMgr {
         world: &crate::world::World,
         log: &common::logging::Log,
         player: &str,
-        target: ChatTarget,
+        target: ChatTarget<'_>,
         msg: &str,
     ) -> bool {
         self.player_scripts

@@ -18,6 +18,8 @@ const RECORDED: &[&str] = &[
     "characters",
     "maps",
     "accounts",
+    // The whisper on its way to an account: a row.
+    "chat",
 ];
 
 fn source_files(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -61,7 +63,7 @@ fn game_paths(source: &str) -> BTreeSet<String> {
     found
 }
 
-/// The record's claim, measured: every use of the game library in the auth program is one of the six
+/// The record's claim, measured: every use of the game library in the auth program is one of the seven
 /// kinds it names.
 #[test]
 fn every_use_of_the_game_library_in_auth_is_one_the_record_names() {
@@ -90,7 +92,7 @@ fn every_use_of_the_game_library_in_auth_is_one_the_record_names() {
     assert!(
         unrecorded.is_empty(),
         "the auth program uses the game library for something the record does not name: {unrecorded:?}\n\
-         Either it belongs in one of the six kinds, or docs/decisions/0010-auth-and-the-game-library.md \
+         Either it belongs in one of the seven kinds, or docs/decisions/0010-auth-and-the-game-library.md \
          has to say what it is."
     );
 }

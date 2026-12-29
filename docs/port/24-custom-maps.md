@@ -77,8 +77,7 @@ Steps 2 and 4 write `Gw.dat`. They are what the owner's constraint excludes.
   - a way to give the client a map file that is not in its archive;
   - a walkable graph for such a map, since today the graph is read from the mesh the client compiled
     into `Gw.dat`;
-  - a map id and name of the custom map's own: it stands in a stock slot, and `/tp` only knows
-    `game/src/Maps/TravelTargets.rs`;
+  - a map id and name of the custom map's own: it stands in a stock slot;
   - `cartography::grid_for` (`game/src/Maps/Cartography.rs:53`) answers the Tyria grid for every map;
   - `docs/port/04-configuration.md` does not list `Custom/` or `kryta-cs-displaced/`.
 

@@ -22,6 +22,9 @@ __pycache__/
 /config/machine.json
 *.pid
 
+# What `/debug walk` records, in the folder the server runs in
+/walk-*.jsonl
+
 # The reference's client archive is never committed
 *.dat
 tools/manage/manage.json

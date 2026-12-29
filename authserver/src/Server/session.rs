@@ -137,6 +137,9 @@ pub struct AuthSession {
     /// The travel table in the login database, when the program opened one: a `0x8029` answer
     /// records the hand-off the world then claims (`docs/port/06-world-plan.md`, "The three seams").
     travels: Option<std::sync::Arc<game::maps::DatabaseTravels>>,
+    /// The whispers on their way to this account, when the program opened the login database
+    /// (`game/src/Chat/Whispers.rs`).
+    whispers: Option<std::sync::Arc<game::chat::whispers::DatabaseWhispers>>,
     /// The account table, when the program opened one: the EULA version a client accepts is
     /// recorded there, which is what stops it asking again.
     accounts: Option<std::sync::Arc<game::accounts::DatabaseAccounts>>,
@@ -168,8 +171,8 @@ pub struct AuthSession {
 }
 
 /// How often a logged-in connection that is hearing nothing from its client looks whether a later
-/// login took its account. This program's own value: it bounds how long a displaced connection
-/// stays open, and nothing the client sees depends on it.
+/// login took its account, and whether a whisper waits for it. This program's own value: it bounds how long a displaced connection
+/// stays open and how late a whisper is told.
 const DISPLACED_CHECK: std::time::Duration = std::time::Duration::from_secs(1);
 
 impl AuthSession {
@@ -193,6 +196,7 @@ impl AuthSession {
             front_door,
             characters,
             travels: None,
+            whispers: None,
             accounts: None,
             character_map: None,
             character_chosen: None,
@@ -236,6 +240,23 @@ impl AuthSession {
     pub fn with_travels(mut self, travels: std::sync::Arc<game::maps::DatabaseTravels>) -> Self {
         self.travels = Some(travels);
         self
+    }
+
+    /// Give the session the whispers on their way, to tell its client those for its account.
+    pub fn with_whispers(mut self, whispers: std::sync::Arc<game::chat::whispers::DatabaseWhispers>) -> Self {
+        self.whispers = Some(whispers);
+        self
+    }
+
+    /// The whispers waiting for this connection's account, taken: each is told once.
+    fn take_whispers(&self) -> Vec<game::chat::whispers::Whisper> {
+        let (Some(whispers), Some(account)) = (self.whispers.as_ref(), self.account.as_ref()) else {
+            return Vec::new();
+        };
+        whispers.take(account).unwrap_or_else(|error| {
+            self.say(LogLevel::Error, format!("The whispers for an account cannot be read: {error}"));
+            Vec::new()
+        })
     }
 
     /// A session with a master drawn from the operating system's entropy.
@@ -653,6 +674,14 @@ impl AuthSession {
                             "Connection from {peer} is closed: its account logged in on another connection."
                         ),
                     );
+                    return;
+                }
+                let whispers: Vec<Vec<u8>> = self
+                    .take_whispers()
+                    .iter()
+                    .map(|whisper| crate::server::login_reply::whisper_received(&whisper.sender, &whisper.text))
+                    .collect();
+                if !whispers.is_empty() && !self.send(io, peer, &mut crypt, &whispers, "a whisper to it").await {
                     return;
                 }
                 match io.read_timeout(&mut buffer, DISPLACED_CHECK).await {
@@ -1324,6 +1353,8 @@ impl AuthSession {
             character_slots,
         );
         self.account = Some(login.user_id);
+        // A whisper nobody was there to be told is not told to a later login.
+        self.take_whispers();
         // The login's number: the time it happened, in microseconds, so a later login has a larger
         // one whichever connection it arrives on.
         self.login_number = std::time::SystemTime::now()

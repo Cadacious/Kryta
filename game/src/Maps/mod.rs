@@ -14,8 +14,8 @@ pub mod travels;
 #[path = "Placement.rs"]
 pub mod placement;
 
-#[path = "TravelTargets.rs"]
-pub mod travel_targets;
+#[path = "Synonyms.rs"]
+pub mod synonyms;
 
 #[path = "Cartography.rs"]
 pub mod cartography;
@@ -35,7 +35,7 @@ pub mod population;
 
 pub use portals::{Arch, Crossed, Portals};
 
-pub use travel_targets::{TRAVEL_TARGETS, TravelTarget};
+pub use synonyms::Synonyms;
 pub use travels::{DatabaseTravels, Travel};
 
 

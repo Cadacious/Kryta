@@ -180,6 +180,8 @@ mod tests {
         fn send_sys_line(&mut self, line: &str) {
             self.lines.push(line.to_string());
         }
+        fn speak(&mut self, _marker: char, _text: &str) {}
+        fn whisper(&mut self, _text: &str) {}
         fn with_player(&mut self, work: &mut dyn FnMut(&mut Agent)) -> bool {
             work(&mut self.agent);
             true
@@ -219,7 +221,7 @@ mod tests {
         assert!(say("debug walk start")[0].starts_with("A walk is already being recorded"));
         assert_eq!(say("debug walk mark \"rubber band at the stairs\""), ["Mark 1: rubber band at the stairs"]);
         assert_eq!(say("debug walk mark stuck again"), ["Mark 2: stuck again"]);
-        assert!(say("debug walk mark")[0].starts_with("Syntax: /debug walk mark"), "no text is answered with the help");
+        assert!(say("debug walk mark")[0].starts_with("<c=@Label>Syntax:</c> /debug walk mark"), "no text is answered with the help");
         let told = say("debug walk stop");
         assert_eq!(told[0], "Walk recorded: 0 s, 2 mark(s), 0 movement(s).");
         let rows = std::fs::read_to_string(&path).unwrap();

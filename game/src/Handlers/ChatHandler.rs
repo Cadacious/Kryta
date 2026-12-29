@@ -19,6 +19,8 @@
 use common::logging::LogLevel;
 
 use crate::scripting::ChatTarget;
+use crate::chat::markup;
+use crate::server::packets::agent_packets::agent_property_update_int;
 use crate::server::packets::chat_packets;
 use crate::server::world_session::{CharacterSheet, Connection, WorldSession};
 
@@ -28,8 +30,8 @@ impl WorldSession {
     /// The frame is `{agent u32, text String16}` - the table's own field list
     /// (`ASURA/docs/reference/client-protocol.md:920-926`), which is why the text's count sits four
     /// bytes in - and the **first unit of the text is the channel**: `!` all, `#` group, `$` trade,
-    /// `/` a command, `@`/`%`/`"` dropped as GWPS drops them, and anything else refused
-    /// (`GmChat.c:193-207`).
+    /// `/` a command or an emote, `"` a whisper, `@`/`%` dropped as GWPS drops them, and anything else
+    /// refused (`GmChat.c:193-207`).
     pub(crate) fn answer_chat_message(
         &self,
         state: &mut Connection,
@@ -67,56 +69,8 @@ impl WorldSession {
             .collect();
 
         match u8::try_from(channel).unwrap_or(0) as char {
-            // `Channel_All`, `Channel_Group`, `Channel_Trade`: the three channels GWPS speaks
-            // on. The body is the coded string the client parses, so a line carrying a terminator or a
-            // literal mark would end the run early and be read as a different message: GWPS
-            // screens the user's text for exactly those (`GmText.c:32-41`, `GmText_ValidateUserMessage`).
-            speaker @ ('!' | '#' | '$') => {
-                if !chat_packets::valid_user_message(&text[1.min(text.len())..]) {
-                    self.say(
-                        LogLevel::Warn,
-                        format!(
-                            "Gameplay connection from {peer}: {} sent a chat line carrying a coded-string terminator; it is refused, as the reference refuses it.",
-                            sheet.name
-                        ),
-                    );
-                    return;
-                }
-                let (channel, target) = match speaker {
-                    '#' => (chat_packets::CHANNEL_GROUP, ChatTarget::Party),
-                    '$' => (chat_packets::CHANNEL_TRADE, ChatTarget::Channel("Trade")),
-                    _ => (chat_packets::CHANNEL_ALL, ChatTarget::Say),
-                };
-                // `sScriptMgr->OnPlayerCanUseChat` (`Player.cpp:9594`, `ChatHandler.cpp:466`, `:600`): the
-                // chat log is one of its scripts (`scripts/src/World/chat_log.rs`).
-                let may_speak = self.world.scripts().lock().is_ok_and(|scripts| {
-                    scripts.on_player_can_use_chat(&self.world, self.log(), &sheet.name, target, &spoken)
-                });
-                if !may_speak {
-                    return;
-                }
-                let Some(player) = self.player_tag(state, peer) else {
-                    return;
-                };
-                let mut frames = chat_packets::all_chat_frames(&spoken);
-                frames.push(chat_packets::chat_message_local(player, channel));
-                // Everyone in the map and district, the speaker included: GWPS broadcasts the
-                // body and the tag (`GmChat.c:176-177`, `GameSrv_BroadcastChatMessage*`), and the
-                // speaker's own client shows nothing unless it is told.
-                if let Some(copy) = self.my_copy(state)
-                    && let Ok(copy) = copy.lock()
-                {
-                    copy.broadcast(state.player_id(), &frames);
-                }
-                self.send(peer, &frames, "a spoken line");
-                self.say(
-                    LogLevel::Debug,
-                    format!(
-                        "Gameplay connection from {peer}: {} spoke {spoken:?} on channel {channel}.",
-                        sheet.name
-                    ),
-                );
-            }
+            marker @ ('!' | '#' | '$') => self.speak(state, peer, sheet, marker, &spoken),
+            '"' => self.whisper(state, peer, sheet, &spoken),
             '/' => {
                 // A command: AzerothCore's `ChatHandler(session).ParseCommands(msg)`
                 // (`Handlers/ChatHandler.cpp:302-308`), with `/` - this client's marker, read above as
@@ -129,12 +83,18 @@ impl WorldSession {
                 if !chat_packets::valid_user_message(&text[1.min(text.len())..]) {
                     return;
                 }
+                // An emote is a word of the flavor's `chat.json`, and any account may use one.
+                if let Some(emote) = self.world.chat().and_then(|rules| rules.emote(spoken.split(' ').next()?)) {
+                    self.perform_emote(state, peer, emote);
+                    return;
+                }
                 // Above a player's level the chat is a console: the line typed is shown, and every line
                 // is answered. A player's client shows what retail's does
                 // (`docs/decisions/0011-the-command-surface-is-content.md`).
                 let console = state.security > common::common::AccountTypes::Player;
                 if console {
-                    self.send_server_line(state, peer, &format!("> /{spoken}"));
+                    let echo = markup::escape(&format!("> /{spoken}"));
+                    self.send_server_line(state, peer, &markup::colour(markup::ECHO_COLOUR, &echo));
                 }
                 let world = std::sync::Arc::clone(&self.world);
                 let mut line = ChatLine { session: self, state, peer, sheet, answered: false };
@@ -145,32 +105,210 @@ impl WorldSession {
                         format!("Gameplay connection from {peer}: {spoken:?} is not a command line."),
                     );
                     if console {
-                        self.answer_line(state, peer, "Not a command. /commands lists them.");
+                        self.answer_error(state, peer, "Not a command. /commands lists them.");
                     }
                 } else if console && !line.answered {
                     self.answer_line(state, peer, "Done.");
                 }
             }
             other => {
-                // `@`, `%` and `"` are ignored by GWPS; anything else it refuses
-                // (`GmChat.c:195-206`).
-                if matches!(other, '@' | '%' | '"') {
-                    self.say(
-                        LogLevel::Debug,
-                        format!(
-                            "Gameplay connection from {peer}: channel {other:?} ignored, as the reference ignores it."
-                        ),
-                    );
-                } else {
-                    self.say(
-                        LogLevel::Debug,
-                        format!(
-                            "Gameplay connection from {peer}: chat on channel {other:?} refused, as the reference refuses it."
-                        ),
-                    );
+                // `@` and `%` are ignored by GWPS; anything else it refuses (`GmChat.c:195-206`).
+                self.say(
+                    LogLevel::Debug,
+                    format!("Gameplay connection from {peer}: a line on channel {other:?} is not carried."),
+                );
+                if matches!(other, '@' | '%') && state.security > common::common::AccountTypes::Player {
+                    self.answer_error(state, peer, "This server has no guilds yet, so guild and alliance chat reach nobody.");
                 }
             }
         }
+    }
+
+    /// A line on All, Team or Trade: `!`, `#` or `$`.
+    ///
+    /// All and Trade are told to everyone in the copy, the speaker included: GWPS broadcasts the body and
+    /// the tag (`GmChat.c:176-177`), and the speaker's own client shows nothing unless it is told. A Team
+    /// line goes to the party, and until parties are here a player's party is itself. Then the notice, when
+    /// nobody else heard it, or the throttle's refusal in place of the line (`Chat/Rules.rs`).
+    fn speak(&self, state: &mut Connection, peer: &str, sheet: &CharacterSheet, marker: char, spoken: &str) {
+        // The body is the coded string the client parses, so a terminator in the text would end it early:
+        // GWPS refuses it (`GmText.c:32-41`, `GmText_ValidateUserMessage`).
+        if spoken.is_empty() || !chat_packets::valid_user_message(&spoken.encode_utf16().collect::<Vec<_>>()) {
+            return;
+        }
+        let (channel, target) = match marker {
+            '#' => (chat_packets::CHANNEL_GROUP, ChatTarget::Party),
+            '$' => (chat_packets::CHANNEL_TRADE, ChatTarget::Channel("Trade")),
+            _ => (chat_packets::CHANNEL_ALL, ChatTarget::Say),
+        };
+        let Some(player) = self.player_tag(state, peer) else {
+            return;
+        };
+        // `Player::UpdateSpeakTime` (`Player.cpp`): an account with the permission is not counted.
+        if let Some(rules) = self.world.chat()
+            && !self.has_permission(state, crate::accounts::rbac::RBAC_PERM_SKIP_CHECK_CHAT_SPAM)
+            && !state.speaker.admit(&rules.throttle, channel, std::time::Instant::now())
+        {
+            self.send(
+                peer,
+                &chat_packets::advisory_frames(&chat_packets::THROTTLE_REFUSAL, player),
+                "a line refused by the throttle",
+            );
+            return;
+        }
+        if !self.may_speak(sheet, target, spoken) {
+            return;
+        }
+        let mut frames = chat_packets::all_chat_frames(spoken);
+        frames.push(chat_packets::chat_message_local(player, channel));
+        let mut alone = true;
+        if let Some(copy) = self.my_copy(state)
+            && let Ok(copy) = copy.lock()
+        {
+            alone = copy.others(state.player_id()).is_empty();
+            if channel != chat_packets::CHANNEL_GROUP {
+                copy.broadcast(state.player_id(), &frames);
+            }
+        }
+        let kind = self.world.maps().iter().find(|map| map.id == state.map_id()).and_then(|map| map.kind);
+        if let Some(notice) = crate::chat::rules::notice_after(kind, channel, alone) {
+            frames.extend(chat_packets::advisory_frames(notice, player));
+        }
+        self.send(peer, &frames, "a spoken line");
+    }
+
+    /// `sScriptMgr->OnPlayerCanUseChat` (`Player.cpp:9594`, `ChatHandler.cpp:466`, `:600`): the chat log is one
+    /// of its scripts (`scripts/src/World/chat_log.rs`).
+    fn may_speak(&self, sheet: &CharacterSheet, target: ChatTarget<'_>, spoken: &str) -> bool {
+        self.world.scripts().lock().is_ok_and(|scripts| {
+            scripts.on_player_can_use_chat(&self.world, self.log(), &sheet.name, target, spoken)
+        })
+    }
+
+    /// `WorldSession::HasPermission` (`WorldSession.cpp:1693-1702`): the permissions are loaded on the first
+    /// question and kept for the connection.
+    fn has_permission(&self, state: &Connection, permission_id: u32) -> bool {
+        state
+            .rbac
+            .get_or_init(|| self.load_permissions(state))
+            .has_permission(permission_id)
+    }
+
+    /// A whisper: `"name,words` from the chat's whisper tab, or `/whisper name, words`.
+    ///
+    /// The sender is answered on this connection by `0x000E`, once for every whisper
+    /// (`recordings/client/feature/chat/whisper.jsonl` seq 985-991 and three more): its own copy, or that the
+    /// player is not online. The receiver is told on its login connection, wherever it is (R107), which
+    /// the login program does from the row written here (`Chat/Whispers.rs`). The parts are read as
+    /// Preforged reads them (`research/preforged-source/src/runtime/gw_chat_commands.h:70-81`).
+    ///
+    /// **Ported thin:** a player on another world, or between two maps, counts as not online, and the
+    /// answers for a player who is away or does not want to be disturbed wait for the friends list.
+    fn whisper(&self, state: &mut Connection, peer: &str, sheet: &CharacterSheet, line: &str) {
+        let (name, text) = line.split_once(',').unwrap_or((line, ""));
+        let (name, text) = (name.trim(), text.trim());
+        if name.is_empty()
+            || text.is_empty()
+            || name.encode_utf16().count() > 19
+            || !chat_packets::valid_user_message(&line.encode_utf16().collect::<Vec<_>>())
+        {
+            self.answer_error(state, peer, "Usage: /whisper <character name>, <message>");
+            return;
+        }
+        let Some(receiver) = self.world.find_player_by_name(name) else {
+            let answer = chat_packets::chat_text(chat_packets::TEXT_NOT_ONLINE, name, "");
+            self.send(peer, &[answer], "a whisper to a player who is not online");
+            return;
+        };
+        if !self.may_speak(sheet, ChatTarget::Whisper(&receiver.name), text) {
+            return;
+        }
+        let whisper = crate::chat::whispers::Whisper { sender: sheet.name.clone(), text: text.to_string() };
+        let sent = match self.login.as_ref() {
+            Some(login) => crate::chat::whispers::DatabaseWhispers::new(std::sync::Arc::clone(login))
+                .record(&receiver.account, &whisper),
+            None => Err("this world has no login database".to_string()),
+        };
+        match sent {
+            Ok(()) => {
+                let answer = chat_packets::chat_text(chat_packets::TEXT_WHISPER_SENT, &receiver.name, text);
+                self.send(peer, &[answer], "a whisper");
+            }
+            Err(error) => {
+                self.say(LogLevel::Error, format!("Gameplay connection from {peer}: a whisper was not sent: {error}"));
+                self.answer_error(state, peer, "The whisper was not sent: the server could not pass it on.");
+            }
+        }
+    }
+
+    /// An emote: its chat line, then the animation, to everyone in the map (R112), and to the emoting player
+    /// that it is held by it.
+    ///
+    /// `recordings/client/feature/chat/commands-and-emote.jsonl`: `/dance` is answered by `0x005D`
+    /// [`#1693`, `0x010D`, player] + `0x005E` [player, 6] (seq 804-805), `0x009F` [`0x1C`, agent, the
+    /// animation] (seq 806) and `0x009F` [8, agent, 1] (seq 807); `/bow` the same with `#1687` and
+    /// property `0x16` (seq 1482-1485). Retail sent the two `0x009F` 100-150 ms after the line; they are
+    /// sent with it here, in the recorded order. The others are told the line
+    /// (`creation-armor-head-hidden-from-login-unfiltered.jsonl` seq 5886-5887) and the animation
+    /// (`pre-searing-load.jsonl` seq 14), and never property 8, which no recording has for another player.
+    fn perform_emote(&self, state: &mut Connection, peer: &str, emote: &crate::chat::rules::Emote) {
+        let (Some(player), Some(rules)) = (self.player_tag(state, peer), self.world.chat()) else {
+            return;
+        };
+        let Some(agent) = self.with_agent(state, |agent| agent.agent_id) else {
+            return;
+        };
+        let property = if emote.held {
+            chat_packets::PROPERTY_ANIMATION_LOOPED
+        } else {
+            chat_packets::PROPERTY_ANIMATION
+        };
+        let mut frames = chat_packets::emote_line_frames(emote.text_id, player);
+        frames.extend(emote.animation.map(|animation| agent_property_update_int(property, agent, animation)));
+        self.tell_others(state, &frames);
+        if let Some(animation) = emote.animation {
+            let now = std::time::Instant::now();
+            frames.push(agent_property_update_int(chat_packets::PROPERTY_FREEZE_PLAYER, agent, 1));
+            state.speaker.hold(crate::chat::rules::Holding {
+                agent,
+                ends_at: (!emote.held).then(|| now + rules.emote_once),
+                repeat: emote.held.then(|| (animation, now + rules.emote_repeat)),
+            });
+        }
+        self.send(peer, &frames, "an emote");
+    }
+
+    /// Frames for everyone else in this player's copy.
+    fn tell_others(&self, state: &Connection, frames: &[Vec<u8>]) {
+        if let Some(copy) = self.my_copy(state)
+            && let Ok(copy) = copy.lock()
+        {
+            copy.broadcast(state.player_id(), frames);
+        }
+    }
+
+    /// The player moved: an emote holding it ends with `0x009F` [8, agent, 0], before the move is answered
+    /// (`commands-and-emote.jsonl` seq 1330 the client's `0x803D`, seq 1336 the release, seq 1338 the move's
+    /// own answer). A click to walk (`0x803E`) ends it the same way, which no recording shows yet.
+    pub(crate) fn end_emote_on_move(&self, state: &mut Connection, peer: &str) {
+        if let Some(agent) = state.speaker.release() {
+            let end = agent_property_update_int(chat_packets::PROPERTY_FREEZE_PLAYER, agent, 0);
+            self.send(peer, &[end], "an emote's end");
+        }
+    }
+
+    /// The emote's share of the map's clock: one that plays once ends when its time is up
+    /// (`commands-and-emote.jsonl` seq 1545), answered as the frame for its player, and one that is held is
+    /// told to the others again.
+    pub(crate) fn run_emote(&self, state: &mut Connection) -> Option<Vec<u8>> {
+        let rules = self.world.chat()?;
+        let now = std::time::Instant::now();
+        if let Some((agent, animation)) = state.speaker.repeat_due(now, rules.emote_repeat) {
+            let again = agent_property_update_int(chat_packets::PROPERTY_ANIMATION_LOOPED, agent, animation);
+            self.tell_others(state, &[again]);
+        }
+        let agent = state.speaker.release_due(now)?;
+        Some(agent_property_update_int(chat_packets::PROPERTY_FREEZE_PLAYER, agent, 0))
     }
 
     /// A line for the chat log that no script hook carries: a command as it was typed, whoever typed it and
@@ -198,12 +336,18 @@ impl WorldSession {
         let sent = self.send_server_line(state, peer, text);
         self.log_chat("chat.system", || {
             format!(
-                "Player number {} is {}: {text}",
+                "Player number {} is {}: {}",
                 state.player_id(),
-                if sent { "answered" } else { "not answered" }
+                if sent { "answered" } else { "not answered" },
+                markup::plain(text)
             )
         });
-        self.say(LogLevel::Debug, format!("Gameplay connection from {peer}: {text}"));
+        self.say(LogLevel::Debug, format!("Gameplay connection from {peer}: {}", markup::plain(text)));
+    }
+
+    /// A line that refuses something.
+    fn answer_error(&self, state: &mut Connection, peer: &str, text: &str) {
+        self.answer_line(state, peer, &markup::colour(markup::ERROR_COLOUR, text));
     }
 
     /// The pair on the wire, and whether it was sent.
@@ -211,7 +355,7 @@ impl WorldSession {
         let Some(player) = self.player_tag(state, peer) else {
             return false;
         };
-        let mut frames = chat_packets::all_chat_frames(text);
+        let mut frames = chat_packets::all_chat_frames(&markup::ready(text));
         frames.push(chat_packets::chat_message_server(
             player,
             chat_packets::CHANNEL_GLOBAL,
@@ -238,24 +382,8 @@ impl crate::chat::chat_handler::ChatSession for ChatLine<'_> {
         self.state.security
     }
 
-    /// `WorldSession::HasPermission` (`WorldSession.cpp:1693-1702`): the permissions are loaded on the
-    /// first question and kept for the connection.
     fn has_permission(&self, permission_id: u32) -> bool {
-        let rbac = self
-            .state
-            .rbac
-            .get_or_init(|| self.session.load_permissions(self.state));
-        let has_permission = rbac.has_permission(permission_id);
-        self.session.say(
-            LogLevel::Debug,
-            format!(
-                "WorldSession::HasPermission [AccountId: {}, Name: {}, realmId: {}]",
-                rbac.id(),
-                rbac.name(),
-                rbac.realm_id()
-            ),
-        );
-        has_permission
+        self.session.has_permission(self.state, permission_id)
     }
 
     fn player_name(&self) -> String {
@@ -278,6 +406,21 @@ impl crate::chat::chat_handler::ChatSession for ChatLine<'_> {
     fn send_sys_line(&mut self, line: &str) {
         self.answered = true;
         self.session.answer_line(self.state, self.peer, line);
+    }
+
+    fn send_error_line(&mut self, line: &str) {
+        self.answered = true;
+        self.session.answer_error(self.state, self.peer, line);
+    }
+
+    fn speak(&mut self, marker: char, text: &str) {
+        self.answered = true;
+        self.session.speak(self.state, self.peer, self.sheet, marker, text);
+    }
+
+    fn whisper(&mut self, text: &str) {
+        self.answered = true;
+        self.session.whisper(self.state, self.peer, self.sheet, text);
     }
 
     fn with_player(&mut self, work: &mut dyn FnMut(&mut crate::agents::Agent)) -> bool {

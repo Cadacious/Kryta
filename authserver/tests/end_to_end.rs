@@ -45,6 +45,16 @@ const PORTAL_ENV: &str = "AC_PORTAL_ENABLE";
 /// The status interval, so the program's own liveness reaches this test's log quickly.
 const STATUS_ENV: &str = "AC_STATUS_INTERVAL";
 
+/// A program a test started. It is stopped with the test, also when the test fails.
+struct Program(Child);
+
+impl Drop for Program {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
 /// Wait for one line of the program's output that contains `needle`, and answer it.
 fn wait_for(reader: &Receiver<String>, needle: &str, timeout: Duration) -> String {
     let deadline = Instant::now() + timeout;
@@ -62,7 +72,7 @@ fn wait_for(reader: &Receiver<String>, needle: &str, timeout: Duration) -> Strin
 }
 
 /// Start the auth program on its own port, and answer the port it bound.
-fn start_auth() -> (Child, Receiver<String>, u16) {
+fn start_auth() -> (Program, Receiver<String>, u16) {
     let exe = env!("CARGO_BIN_EXE_authserver");
     let mut child = Command::new(exe)
         .arg("-c")
@@ -104,7 +114,7 @@ fn start_auth() -> (Child, Receiver<String>, u16) {
         .expect("the address has a port")
         .parse()
         .expect("the port is a number");
-    (child, rx, port)
+    (Program(child), rx, port)
 }
 
 /// Read exactly `size` bytes, or fail saying how many arrived.
@@ -162,17 +172,18 @@ fn exchange(stream: &mut TcpStream) -> (common::cryptography::Arc4, common::cryp
 /// Start the world program from the sibling package (cargo builds it if it is not built), and
 /// answer the port it bound. The world is where the login's answer says it is: the realmlist's own
 /// address, so the world program's port is its configuration's and this test binds it.
-fn start_world() -> (Child, Receiver<String>, u16) {
-    let mut child = Command::new("cargo")
-        .args([
-            "run",
-            "-q",
-            "-p",
-            "worldserver",
-            "--",
-            "-c",
-            "config/flavors/Vanilla/worldserver.json",
-        ])
+fn start_world() -> (Program, Receiver<String>, u16) {
+    // Built by cargo and started here: killing a `cargo run` leaves the program it started running.
+    let built = Command::new("cargo")
+        .args(["build", "-q", "-p", "worldserver"])
+        .current_dir("..")
+        .status()
+        .expect("cargo starts");
+    assert!(built.success(), "the world program builds");
+    let exe = std::path::Path::new(env!("CARGO_BIN_EXE_authserver"))
+        .with_file_name(format!("worldserver{}", std::env::consts::EXE_SUFFIX));
+    let mut child = Command::new(exe)
+        .args(["-c", "config/flavors/Vanilla/worldserver.json"])
         .current_dir("..")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -209,7 +220,7 @@ fn start_world() -> (Child, Receiver<String>, u16) {
         .trim_end_matches(';')
         .parse()
         .expect("the port is a number");
-    (child, rx, port)
+    (Program(child), rx, port)
 }
 
 /// Remove the copies of map 148 a test's world opened, so the world database is as it was found.
@@ -372,7 +383,7 @@ fn world_server_port() -> u16 {
 #[test]
 #[ignore = "needs the databases the programs' configurations name, and the world's port free"]
 fn an_end_to_end_login_and_load_against_the_live_programs() {
-    let (mut child, lines, port) = start_auth();
+    let (child, lines, port) = start_auth();
     println!("the auth program is listening on port {port}");
 
     let mut stream =
@@ -685,7 +696,7 @@ fn an_end_to_end_login_and_load_against_the_live_programs() {
     let map_id = u32::from_le_bytes([answered[10], answered[11], answered[12], answered[13]]);
     assert_eq!(map_id, 148, "the answer names the map the request named");
     let player_token = u32::from_le_bytes([answered[38], answered[39], answered[40], answered[41]]);
-    let (mut world, world_lines, world_port) = start_world();
+    let (world, world_lines, world_port) = start_world();
     assert_eq!(
         world_port,
         world_server_port(),
@@ -742,8 +753,7 @@ fn an_end_to_end_login_and_load_against_the_live_programs() {
         "the world claimed the travel the login recorded"
     );
     let _ = world_stream.shutdown(std::net::Shutdown::Both);
-    let _ = world.kill();
-    let _ = world.wait();
+    drop(world);
     while let Ok(line) = world_lines.try_recv() {
         if line.contains("travel record is claimed") || line.contains("is loading") {
             println!("world> {line}");
@@ -836,9 +846,30 @@ fn an_end_to_end_login_and_load_against_the_live_programs() {
         "status 23: no such character on this account"
     );
 
+    // A whisper a world put on its way to this account is told on this connection, once.
+    let login_pool = {
+        let log = Log::new();
+        let config = Config::load_json("../config/flavors/Vanilla/authserver.json", false, Policy::default())
+            .expect("the auth program's own configuration");
+        let settings = read_settings(&config, DatabaseKind::Login).expect("the login settings");
+        DatabaseWorkerPool::open(DatabaseKind::Login, &settings, &log).expect("the login pool opens")
+    };
+    let whispers = game::chat::whispers::DatabaseWhispers::new(std::sync::Arc::new(std::sync::Mutex::new(login_pool)));
+    let whisper = game::chat::whispers::Whisper { sender: "Rurik".into(), text: "hello".into() };
+    whispers.record(&account, &whisper).expect("the whisper is written");
+    let mut told = read_exact(&mut stream, 2 + 4 + 2 + 10 + 2 + 10);
+    reading.apply(&mut told);
+    let units = |text: &str| -> Vec<u8> {
+        let mut out = (text.len() as u16).to_le_bytes().to_vec();
+        out.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
+        out
+    };
+    let expected = [vec![0x0C, 0, 0, 0, 0, 0], units("Rurik"), units("hello")].concat();
+    assert_eq!(told, expected, "the whisper, as 0x000C");
+    assert!(whispers.take(&account).expect("the table reads").is_empty(), "a whisper is taken once");
+
     let _ = stream.shutdown(std::net::Shutdown::Both);
-    let _ = child.kill();
-    let _ = child.wait();
+    drop(child);
     remove_character(&created);
     remove_travel(&account);
     while let Ok(line) = lines.try_recv() {

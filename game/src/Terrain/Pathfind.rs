@@ -2007,6 +2007,31 @@ mod tests {
         let _ = std::fs::remove_file(&path);
     }
 
+    /// The corner of a wall in Lakeside County where the walk stopped and the client's went on
+    /// (2026-12-29): the cell past the corner shares only the point with the one before it.
+    #[test]
+    fn a_held_heading_goes_on_around_the_corner_of_a_wall() {
+        let graphs = PathGraphs::from_dump("../data/path-graphs.bin").expect("the shipped graphs");
+        graphs.bind(&[MapEntry {
+            id: 146,
+            kind: Some(1),
+            file_id: 113_021,
+            name: "Lakeside County".to_string(),
+            instance_value: None,
+        }]);
+        let settings = crate::terrain::pathfind::directional::DirectionalSettings::default();
+        let heading = (-652.361_15, 405.276_3);
+        let walked = graphs.walk_direction(146, pos(4685.0, 4863.0), Some(2332), heading, settings);
+        let Walk::Found(points) = walked else {
+            panic!("it walks: {walked:?}");
+        };
+        // The next wall, from the corner to its own end.
+        let first = points.first().expect("a point").pos;
+        assert!((first.x - 4610.32).abs() < 0.1 && (first.y - 4907.0).abs() < 0.1, "{points:?}");
+        let last = points.last().expect("a point").pos;
+        assert!(last.x < 4200.0, "and on along the heading: {points:?}");
+    }
+
     /// The whole archive path: `PathGraphs::load` reads map 148's own blob out of this machine's
     /// `Gw.dat`, binds it, and the map walks from the point its config spawns on. Skipped when there is
     /// no archive to read.

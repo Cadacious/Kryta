@@ -17,9 +17,8 @@
 //! - The selection. AzerothCore's `getSelectedPlayer` answers the player the speaker has targeted, and
 //!   the speaker when nothing is targeted (`Chat.cpp:382-393`). This tree does not record a target, so
 //!   the answer is always the speaker - AzerothCore's own answer for "nothing selected".
-//! - `GetNameLink` is the plain name: AzerothCore's `playerLink` is a WoW chat hyperlink, which this
-//!   client does not have.
-//! - `SendSysMessage`'s `|` escaping (`Chat.cpp:174-186`) is WoW's link escape and is not done.
+//! - A text may hold the client's markup (`Markup.rs`): the session's lines are made ready for the client
+//!   where they are sent, and the console prints them without it.
 //! - RBAC: `HasPermission` and the `>= 200` permission ids are not here. A command states a security
 //!   level, as AzerothCore's `command.security` column does once it overrides the code's id.
 
@@ -50,6 +49,14 @@ pub trait ChatSession {
     fn timestamp(&self) -> String;
     /// Send one system line to this session's client.
     fn send_sys_line(&mut self, line: &str);
+    /// Send one line that refuses something.
+    fn send_error_line(&mut self, line: &str) {
+        self.send_sys_line(line);
+    }
+    /// Say a line on a channel, by the mark the client puts before it: `!` All, `#` Team, `$` Trade.
+    fn speak(&mut self, marker: char, text: &str);
+    /// Send a whisper: the character's name, a comma, and the words.
+    fn whisper(&mut self, text: &str);
     /// Run `work` on the speaking player's body; `false` when the session has none.
     fn with_player(&mut self, work: &mut dyn FnMut(&mut Agent)) -> bool;
     /// Send whole frames to this session's client.
@@ -150,16 +157,20 @@ impl<'a> ChatHandler<'a> {
     /// Send a text, one system line per `\n` (`ChatHandler::SendSysMessage`, `Chat.cpp:168-192`);
     /// the console prints it and a line end (`CliHandler::SendSysMessage`, `Chat.cpp:903-907`).
     pub fn send_sys_message(&mut self, text: &str) {
+        self.send_lines(text, |session, line| session.send_sys_line(line));
+    }
+
+    fn send_lines(&mut self, text: &str, send: impl Fn(&mut dyn ChatSession, &str)) {
         match &mut self.speaker {
             Speaker::Session(session) => {
                 // AzerothCore's help rows end their lines with `\r\n`; the WoW client ignores the `\r`,
                 // and this client is not sent it.
                 for line in text.split('\n') {
-                    session.send_sys_line(line.strip_suffix('\r').unwrap_or(line));
+                    send(&mut **session, line.strip_suffix('\r').unwrap_or(line));
                 }
             }
             Speaker::Console(print) => {
-                print(text);
+                print(&crate::chat::markup::plain(text));
                 print("\r\n");
             }
         }
@@ -172,7 +183,7 @@ impl<'a> ChatHandler<'a> {
 
     /// Send a text and mark the command as failed (`SendErrorMessage`, `Chat.cpp:224-234`).
     pub fn send_error_message(&mut self, text: &str) {
-        self.send_sys_message(text);
+        self.send_lines(text, |session, line| session.send_error_line(line));
         self.set_sent_error_message(true);
     }
 
@@ -191,10 +202,10 @@ impl<'a> ChatHandler<'a> {
         self.sent_error_message = value;
     }
 
-    /// The name a text gives the player a command acts on (`GetNameLink`): its plain name.
+    /// The name a text gives the player a command acts on (`GetNameLink`), as a link.
     pub fn name_link(&mut self) -> String {
         self.session()
-            .map(|session| session.player_name())
+            .map(|session| crate::chat::markup::player_link(&session.player_name()))
             .unwrap_or_default()
     }
 
@@ -266,7 +277,7 @@ impl<'a> ChatHandler<'a> {
         if world.commands().try_execute_command(self, text) {
             return true;
         }
-        self.psend_error_message(language::LANG_CMD_INVALID, &[&text]);
+        self.psend_error_message(language::LANG_CMD_INVALID, &[&crate::chat::markup::escape(text)]);
         true
     }
 }
@@ -321,6 +332,12 @@ pub(crate) mod tests {
         }
         fn send_sys_line(&mut self, line: &str) {
             self.lines.push(line.to_string());
+        }
+        fn speak(&mut self, marker: char, text: &str) {
+            self.lines.push(format!("{marker}{text}"));
+        }
+        fn whisper(&mut self, text: &str) {
+            self.lines.push(format!("\"{text}"));
         }
         fn with_player(&mut self, work: &mut dyn FnMut(&mut Agent)) -> bool {
             match self.agent.as_mut() {

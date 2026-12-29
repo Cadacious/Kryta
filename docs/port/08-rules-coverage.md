@@ -102,7 +102,14 @@ screen's conversation", is the frames.
 | R52 missions are instances with success/failure | not started | |
 | R56 a mission outpost presents the Enter Mission button | data | `World.MissionButton` setting; the button is the client's |
 | R55 quests | not started | |
-| the chat and social wire | the channel rule and the commands in; guilds, friends and alliance not started | `game/Chat/` holds the reference's three commands and `/maps`' table, and the connection answers `0x8064` with the measured pair (`0x005D`, `0x0061`, `docs/decisions/0012-chat-text-is-sent.md`; the handler is ported from `ASURA/crates/asura-world/src/chat.rs`), and `worldserver/tests/end_to_end.rs` speaks a line and types the commands against the program; `game/Guilds/` is a stub |
+| the chat and social wire | All, Team, Trade, whispers, emotes and the commands in; guilds, friends and alliance not started | `game/Chat/` holds the reference's three commands and `/maps`' table, and the connection answers `0x8064` with the measured pair (`0x005D`, `0x0061`, `docs/decisions/0012-chat-text-is-sent.md`; the handler is ported from `ASURA/crates/asura-world/src/chat.rs`), and `worldserver/tests/end_to_end.rs` speaks a line and types the commands against the program; `game/Guilds/` is a stub |
+| R106, R107 whispers | in code, not seen on a client | `ChatHandler.rs`, `whisper`: the sender is told when the player is not online; the receiver is told on its login connection, in any map. A player on another world, or between two maps, counts as not online |
+| R108 Team chat alone | in code | the line, then the client's "No one hears you." (`what_two_players_in_a_map_are_told_of_each_others_chat`) |
+| R109 Trade only in outposts | **not followed**: retail echoed a Trade line in an explorable (`trade-explorable.jsonl` seq 47-48), and so does this server | open issue 73 |
+| R110 All chat reaches the instance | in code | the same test |
+| R111 an unknown command gets nothing | **not followed**: every unknown command is answered with AzerothCore's text | open issue 73 |
+| R112 emotes | in code, not seen on a client | `chat.json`, `perform_emote` |
+| R113 the throttle | in code with the recording's numbers, 3 lines in 8.5 s, not the rule's 5 and 30 s | `throttle.jsonl`; open issue 73 |
 | guilds, friends, alliance | not started | `game/Guilds/` is a stub |
 | titles and character slots | partial - the test display sends 33 captured rank-zero rows and 12 captured earned states. Metrics report zero. Character slots have not started | `titles.json` lists the vanilla IDs and custom definitions. `vanilla-title-wire.json` holds captured metadata for the stock packets. The patched client fetches the custom text from Kryta. [Title research](19-title-research.md) |
 

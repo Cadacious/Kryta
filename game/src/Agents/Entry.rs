@@ -14,6 +14,8 @@
 
 use crate::characters::Position;
 use crate::maps::MapSpawn;
+use crate::terrain::pathfind::PathGraphs;
+use crate::terrain::{Pos, Walk};
 use crate::world::{map_kind, MapEntry};
 
 /// A doorway crossing's landing, as the receiving map states it (R21).
@@ -32,7 +34,7 @@ pub struct Landing {
 }
 
 /// What a load knows before the rule runs.
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy)]
 pub struct Entering<'a> {
     /// The map being entered.
     pub map: &'a MapEntry,
@@ -44,6 +46,31 @@ pub struct Entering<'a> {
     pub saved: Option<Position>,
     /// How far around a spawn point an entry may land (R13).
     pub scatter: f32,
+    /// The maps' ground, which a scattered entry stays on.
+    pub graphs: &'a PathGraphs,
+}
+
+/// The scattered point, brought closer to its spawn point until one can walk from the one to the other,
+/// and the spawn point itself when nothing closer will do. A body put past a wall or off the ground
+/// cannot move at all. AzerothCore puts a body beside a point the same way, never through a wall
+/// (`WorldObject::MovePositionToFirstCollision`, `Object.cpp:2984-2997`).
+fn scattered(entering: &Entering, point: &MapSpawn, (dx, dy): (f32, f32)) -> (f32, f32) {
+    let map = entering.map.id as i32;
+    let plane = point.plane.max(0) as u16;
+    let from = Pos { x: point.x, y: point.y, plane };
+    for part in [1.0, 0.5, 0.25, 0.125] {
+        let to = Pos { x: point.x + dx * part, y: point.y + dy * part, plane };
+        let reached = match entering.graphs.walk(map, from, to) {
+            Walk::Found(_) => entering.graphs.is_ground(map, to),
+            Walk::NoPath => false,
+            // Nothing is known of this map's ground.
+            Walk::NoGraph => true,
+        };
+        if reached {
+            return (to.x, to.y);
+        }
+    }
+    (point.x, point.y)
 }
 
 /// Where the character stands on entry, or `None` when the map has nowhere to put it.
@@ -94,12 +121,8 @@ pub fn entry_point(entering: &Entering) -> Option<(f32, f32, u16, (f32, f32))> {
         } else {
             (0.0, 0.0)
         };
-        return Some((
-            point.x + dx,
-            point.y + dy,
-            point.plane.max(0) as u16,
-            point.direction(),
-        ));
+        let (x, y) = scattered(entering, &point, (dx, dy));
+        return Some((x, y, point.plane.max(0) as u16, point.direction()));
     }
     // Every map that is not an outpost: the saved position is used only when it is a position in
     // this map (a character saved elsewhere has no coordinate here), and a map that states neither
@@ -190,6 +213,7 @@ mod tests {
                 landing: None,
                 saved: None,
                 scatter: 250.0,
+                graphs: &PathGraphs::empty(),
             })
             .expect("an outpost with a spawn point can be entered");
             assert_eq!(point.2, 0, "the point's plane");
@@ -225,6 +249,7 @@ mod tests {
             landing: Some(landing),
             saved: None,
             scatter: 250.0,
+            graphs: &PathGraphs::empty(),
         });
         assert_eq!(point, Some((6602.0, 4485.0, 0, (-2.28, 0.0))));
     }
@@ -246,6 +271,7 @@ mod tests {
             }),
             saved: None,
             scatter: 250.0,
+            graphs: &PathGraphs::empty(),
         });
         assert_eq!(point, Some((30.0, 40.0, 0, (1.0, 0.0))));
     }
@@ -266,6 +292,7 @@ mod tests {
                 plane: 1,
             }),
             scatter: 250.0,
+            graphs: &PathGraphs::empty(),
         });
         assert_eq!(point, Some((123.0, 456.0, 1, (1.0, 0.0))));
     }
@@ -282,6 +309,7 @@ mod tests {
             landing: None,
             saved: None,
             scatter: 250.0,
+            graphs: &PathGraphs::empty(),
         });
         assert_eq!(point, None);
     }
@@ -303,6 +331,7 @@ mod tests {
                 plane: 0,
             }),
             scatter: 250.0,
+            graphs: &PathGraphs::empty(),
         });
         assert_eq!(point, Some((6602.0, 4485.0, 0, (1.0, 0.0))));
     }
@@ -318,6 +347,7 @@ mod tests {
             landing: None,
             saved: None,
             scatter: 250.0,
+            graphs: &PathGraphs::empty(),
         });
         assert_eq!(point, None);
     }
@@ -340,7 +370,37 @@ mod tests {
             landing: None,
             saved: None,
             scatter: 250.0,
+            graphs: &PathGraphs::empty(),
         });
         assert_eq!(point, Some((0.0, 0.0, 0, (1.0, 0.0))));
+    }
+
+    /// Every entry point of the shipped pack is on the ground, and every outpost entered many times over
+    /// puts the character on it, so that it can walk.
+    #[test]
+    fn an_outpost_is_always_entered_on_its_ground() {
+        let pack = crate::maps::pack::Pack::load("../config/flavors/Vanilla/World", &common::logging::Log::new())
+            .expect("the shipped pack reads");
+        let (maps, spawns) = pack.load_maps().expect("the maps");
+        let graphs = PathGraphs::from_dump("../data/path-graphs.bin").expect("the shipped graphs");
+        graphs.bind(&maps);
+        let mut off: Vec<_> = spawns
+            .iter()
+            .map(|point| (point.map_id, point.x, point.y, point.plane.max(0) as u16))
+            .filter(|(map, x, y, plane)| !graphs.is_ground(*map as i32, Pos { x: *x, y: *y, plane: *plane }))
+            .collect();
+        for map in maps.iter().filter(|map| map.is_hostable() && map.kind == Some(map_kind::OUTPOST)) {
+            for _ in 0..200 {
+                let entering =
+                    Entering { map, spawns: &spawns, landing: None, saved: None, scatter: 250.0, graphs: &graphs };
+                let Some((x, y, plane, _)) = entry_point(&entering) else {
+                    break;
+                };
+                if !graphs.is_ground(map.id as i32, Pos { x, y, plane }) {
+                    off.push((map.id, x, y, plane));
+                }
+            }
+        }
+        assert!(off.is_empty(), "{} entries off the ground: {:?}", off.len(), &off[..off.len().min(12)]);
     }
 }

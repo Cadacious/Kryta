@@ -2,8 +2,8 @@
 //!
 //! Ported from `ASURA/crates/asura-world/src/pathfind/directional.rs`, function for function. ASURA's
 //! own header marks this **PROVISIONAL / NOT ACCEPTED** (owner client test, 2026-11-06: "movement is
-//! better but not perfect"), and that caveat travels with the port: the code is ASURA's, its
-//! known imperfection included, and it is not improved here.
+//! better but not perfect"), and that caveat travels with the port. Where a live recording shows the live
+//! server doing otherwise, the function says so and follows the recording.
 //!
 //! The two numbers the walk runs by are ASURA's own settings file
 //! (`config/Server/directional_movement.json`): `edge_tolerance` 0.01 map units of contact precision,
@@ -185,6 +185,41 @@ fn coverage(t: Trapezoid, a: Vec2f, b: Vec2f, tolerance: f32) -> Option<(f32, f3
     Some((low.max(0.0), high.min(1.0)))
 }
 
+/// The cell that takes a walk on from a corner where the wall of `trap` ends: of the cells that hold the
+/// corner and are linked to `trap` through one another, the one the heading goes into, else the nearest
+/// not `tried` yet, whose own wall the walk then follows.
+///
+/// ASURA's walk ends at such a corner, because the cell past it shares only the point. The client and the
+/// live server go on: `recordings/client/feature/movement/click-unwalkable.jsonl` seq 681-684, one wall
+/// to its end and the next from there, with the key held.
+fn around_corner(
+    context: &PathContext,
+    trap: u32,
+    corner: Vec2f,
+    probe: Vec2f,
+    tried: &[u32],
+    tolerance: f32,
+) -> Option<u32> {
+    let mut around = vec![trap];
+    let mut at = 0;
+    while let Some(cell) = around.get(at).copied() {
+        for edge in 0..edges(context.trap(cell)).len() {
+            for next in neighbours(context, cell, edge) {
+                if !around.contains(&next) && contains(context.trap(next), corner, tolerance) {
+                    around.push(next);
+                }
+            }
+        }
+        at += 1;
+    }
+    around.retain(|cell| !tried.contains(cell));
+    around
+        .iter()
+        .copied()
+        .find(|cell| enters(context.trap(*cell), corner, probe, tolerance))
+        .or_else(|| around.first().copied())
+}
+
 /// The cell a point is in, edges included.
 pub fn cell_at(context: &PathContext, at: Pos, settings: DirectionalSettings) -> Option<u32> {
     start_cell(context, at, None, settings.edge_tolerance)
@@ -233,6 +268,8 @@ pub fn walk_from(
     let mut points = Vec::new();
     let edge_count = edges(context.trap(trap)).len();
     let work_limit = (context.data.traps_count as usize).saturating_mul(edge_count);
+    // The cells already tried from the corner the walk stands on.
+    let mut tried: Vec<u32> = Vec::new();
     for _ in 0..work_limit {
         let current = context.trap(trap);
         let plane = context.plane_of(trap);
@@ -318,8 +355,20 @@ pub fn walk_from(
         let slide_delta = sub(target, position);
         let slide_distance = length(slide_delta);
         if slide_distance <= tolerance {
-            return Some(points);
+            // The end of this cell's wall. The cells that meet at the corner take the walk on.
+            tried.push(trap);
+            let Some(next) = around_corner(context, trap, position, probe, &tried, tolerance) else {
+                return Some(points);
+            };
+            tried.push(next);
+            let next_plane = context.plane_of(next);
+            if next_plane != plane {
+                emit(&mut points, source, position, next_plane, next, tolerance);
+            }
+            trap = next;
+            continue;
         }
+        tried.clear();
         let slide_direction = Vec2f {
             x: slide_delta.x / slide_distance,
             y: slide_delta.y / slide_distance,

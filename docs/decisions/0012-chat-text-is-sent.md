@@ -80,6 +80,18 @@ neighbours; the measurement wins, and this record says so.
 - **The Lua binding and the runtime.** An answer a script composed travels the same path this record
   opens; the platform is `docs/port/11-content-and-behaviour.md`.
 
+## What was added on 2026-12-29
+
+- **A line the server writes is markup.** The client reads the text of a `0x005E` line through its own tags,
+  so an answer can hold colours, styles and a link to a player, and a `<` that is no tag has to be quoted or
+  the client drops the text up to the next `>` (`game/src/Chat/Markup.rs`). A line a player typed is quoted
+  by the client's own string, so a player cannot write one that looks like the server's.
+- **A whisper crosses the login database.** It is said on the gameplay connection and told on the login
+  connection, and the two programs meet only in that database, as a travel does. The session's choice, not
+  the owner's. It costs up to a second: that is how often a login connection looks.
+- **Emotes are content.** Which exist, their line and their animation are `chat.json`, not commands of the
+  tree.
+
 ## What it costs
 
 - `game/src/Server/Packets/ChatPackets.rs`: the two tags become five bytes with the fields in the

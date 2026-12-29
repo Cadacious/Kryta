@@ -1,115 +1,190 @@
 {
-  "note": "commands.json - this flavor's command table: AzerothCore's `command` table (name, security, help; data/sql/base/db_world/command.sql). The commands themselves are declared by the command scripts in scripts/src/Commands/; a row gives one of them its help text and, where its security differs from the script's, the level this flavor requires (0 player, 1 moderator, 2 game master, 3 administrator, 4 console). A row naming no command is logged and skipped. Commands are typed after / in game, and on the console with or without it. The world reads this file at start-up and stops if it is missing or broken.",
+  "note": "commands.json - this flavor's command table: AzerothCore's `command` table (name, security, help; data/sql/base/db_world/command.sql). The commands themselves are declared by the command scripts in scripts/src/Commands/; a row gives one of them its help text and, where its security differs from the script's, the level this flavor requires (0 player, 1 moderator, 2 game master, 3 administrator, 4 console). A row naming no command is logged and skipped. Commands are typed after / in game, and on the console with or without it. A help text can hold the chat markup of game/src/Chat/Markup.rs. The world reads this file at start-up and stops if it is missing or broken.",
   "commands": [
+    {
+      "name": "a",
+      "security": 0,
+      "help": "<c=@Label>Syntax:</c> /a $message\r\n\r\nSay $message on All chat."
+    },
+    {
+      "name": "announce",
+      "security": 2,
+      "help": "<c=@Label>Syntax:</c> /announce $message\r\n\r\nSend $message to every player in a map, as the server. It can hold markup: <quote=30><c=#FFD373>gold</c> or <b>bold."
+    },
     {
       "name": "commands",
       "security": 0,
-      "help": "Syntax: /commands\r\n\r\nDisplay a list of available commands for your account level."
+      "help": "<c=@Label>Syntax:</c> /commands\r\n\r\nDisplay a list of available commands for your account level."
     },
     {
       "name": "debug",
       "security": 2,
-      "help": "Syntax: /debug $subcommand\nType /debug to see the list of possible subcommands or /help debug $subcommand to see info on subcommands"
+      "help": "<c=@Label>Syntax:</c> /debug $subcommand\nType /debug to see the list of possible subcommands or /help debug $subcommand to see info on subcommands"
     },
     {
       "name": "debug walk",
       "security": 2,
-      "help": "Syntax: /debug walk $subcommand\r\n\r\nRecord your own walk to a file in the server's log folder: start, mark, stop."
+      "help": "<c=@Label>Syntax:</c> /debug walk $subcommand\r\n\r\nRecord your own walk to a file in the server's log folder: start, mark, stop."
     },
     {
       "name": "debug walk mark",
       "security": 2,
-      "help": "Syntax: /debug walk mark $text\r\n\r\nWrite $text into the running recording, at the moment and place you are at."
+      "help": "<c=@Label>Syntax:</c> /debug walk mark $text\r\n\r\nWrite $text into the running recording, at the moment and place you are at."
     },
     {
       "name": "debug walk start",
       "security": 2,
-      "help": "Syntax: /debug walk start\r\n\r\nStart recording your walk: what your client sends, what the server answers and why, and where the server has you. It goes on through map changes until /debug walk stop."
+      "help": "<c=@Label>Syntax:</c> /debug walk start\r\n\r\nStart recording your walk: what your client sends, what the server answers and why, and where the server has you. It goes on through map changes until /debug walk stop."
     },
     {
       "name": "debug walk stop",
       "security": 2,
-      "help": "Syntax: /debug walk stop\r\n\r\nEnd the recording, and say what it counted and which file it is in."
+      "help": "<c=@Label>Syntax:</c> /debug walk stop\r\n\r\nEnd the recording, and say what it counted and which file it is in."
     },
     {
       "name": "effect",
       "security": 2,
-      "help": "Syntax: /effect #skillid\r\n\r\nAdd the effect of skill #skillid to the selected player. If no player is selected, to yourself.\r\nConditions: 478 Bleeding, 479 Blind, 480 Burning, 481 Crippled, 482 Deep Wound, 483 Disease, 484 Poison, 485 Dazed, 486 Weakness, 2077 Cracked Armor."
+      "help": "<c=@Label>Syntax:</c> /effect #skillid\r\n\r\nAdd the effect of skill #skillid to the selected player. If no player is selected, to yourself.\r\nConditions: 478 Bleeding, 479 Blind, 480 Burning, 481 Crippled, 482 Deep Wound, 483 Disease, 484 Poison, 485 Dazed, 486 Weakness, 2077 Cracked Armor."
     },
     {
       "name": "effect remove",
       "security": 2,
-      "help": "Syntax: /effect remove #skillid\r\n\r\nRemove the effect of skill #skillid from the selected player. If no player is selected, from yourself. /effect remove all removes every effect."
+      "help": "<c=@Label>Syntax:</c> /effect remove #skillid\r\n\r\nRemove the effect of skill #skillid from the selected player. If no player is selected, from yourself. /effect remove all removes every effect."
     },
     {
       "name": "help",
       "security": 0,
-      "help": "Syntax: /help [$command]\r\n\r\nDisplay usage instructions for the given $command. If no $command provided show list available commands."
+      "help": "<c=@Label>Syntax:</c> /help [$command]\r\n\r\nDisplay usage instructions for the given $command. If no $command provided show list available commands."
+    },
+    {
+      "name": "map",
+      "security": 2,
+      "help": "<c=@Label>Syntax:</c> /map $subcommand\nType /map to see the list of possible subcommands or /help map $subcommand to see info on subcommands"
+    },
+    {
+      "name": "map add",
+      "security": 2,
+      "help": "<c=@Label>Syntax:</c> /map add $subcommand\nType /map add to see the list of possible subcommands or /help map add $subcommand to see info on subcommands"
+    },
+    {
+      "name": "map add synonym",
+      "security": 2,
+      "help": "<c=@Label>Syntax:</c> /map add synonym #map \"$name\"\r\n\r\nGive the map numbered #map another name for /tp. It is kept after a restart."
+    },
+    {
+      "name": "map del",
+      "security": 2,
+      "help": "<c=@Label>Syntax:</c> /map del $subcommand\nType /map del to see the list of possible subcommands or /help map del $subcommand to see info on subcommands"
+    },
+    {
+      "name": "map del synonym",
+      "security": 2,
+      "help": "<c=@Label>Syntax:</c> /map del synonym \"$name\"\r\n\r\nTake a name away that /map add synonym gave."
     },
     {
       "name": "maps",
       "security": 0,
-      "help": "Syntax: /maps\r\n\r\nList the names /tp takes. In game the list is the chat half and the table goes to the server log; on the console the table is the answer."
+      "help": "<c=@Label>Syntax:</c> /maps\r\n\r\nList the maps /tp goes to: the number, the name and the synonyms of each. In game the list is the chat half and the table goes to the server log; on the console the table is the answer."
     },
     {
       "name": "modify",
       "security": 2,
-      "help": "Syntax: /modify $subcommand\nType /modify to see the list of possible subcommands or /help modify $subcommand to see info on subcommands"
+      "help": "<c=@Label>Syntax:</c> /modify $subcommand\nType /modify to see the list of possible subcommands or /help modify $subcommand to see info on subcommands"
     },
     {
       "name": "modify energy",
       "security": 2,
-      "help": "Syntax: /modify energy #energy\r\n\r\nSet the current energy of the selected player, never above the maximum. If no player is selected, set your own. /modify energy max sets the maximum."
+      "help": "<c=@Label>Syntax:</c> /modify energy #energy\r\n\r\nSet the current energy of the selected player, never above the maximum. If no player is selected, set your own. /modify energy max sets the maximum."
     },
     {
       "name": "modify energy max",
       "security": 2,
-      "help": "Syntax: /modify energy max #energy\r\n\r\nSet the maximum energy of the selected player; current energy moves by the same amount. If no player is selected, set your own."
+      "help": "<c=@Label>Syntax:</c> /modify energy max #energy\r\n\r\nSet the maximum energy of the selected player; current energy moves by the same amount. If no player is selected, set your own."
     },
     {
       "name": "modify health",
       "security": 2,
-      "help": "Syntax: /modify health #health\r\n\r\nSet the current health of the selected player, never above the maximum. If no player is selected, set your own. /modify health max sets the maximum."
+      "help": "<c=@Label>Syntax:</c> /modify health #health\r\n\r\nSet the current health of the selected player, never above the maximum. If no player is selected, set your own. /modify health max sets the maximum."
     },
     {
       "name": "modify health max",
       "security": 2,
-      "help": "Syntax: /modify health max #health\r\n\r\nSet the maximum health of the selected player; current health moves by the same amount. If no player is selected, set your own."
+      "help": "<c=@Label>Syntax:</c> /modify health max #health\r\n\r\nSet the maximum health of the selected player; current health moves by the same amount. If no player is selected, set your own."
+    },
+    {
+      "name": "nameannounce",
+      "security": 2,
+      "help": "<c=@Label>Syntax:</c> /nameannounce $message\r\n\r\nSend $message to every player in a map, with your name."
+    },
+    {
+      "name": "p",
+      "security": 0,
+      "help": "<c=@Label>Syntax:</c> /p $message\r\n\r\nSay $message on Team chat."
     },
     {
       "name": "server",
       "security": 3,
-      "help": "Syntax: /server $subcommand\nType /server to see the list of possible subcommands or /help server $subcommand to see info on subcommands"
+      "help": "<c=@Label>Syntax:</c> /server $subcommand\nType /server to see the list of possible subcommands or /help server $subcommand to see info on subcommands"
     },
     {
       "name": "server exit",
       "security": 4,
-      "help": "Syntax: /server exit\r\n\r\nStop the world now. Exit code 0."
+      "help": "<c=@Label>Syntax:</c> /server exit\r\n\r\nStop the world now. Exit code 0."
     },
     {
       "name": "server info",
       "security": 0,
-      "help": "Syntax: /server info\r\n\r\nDisplay which world this is and how many maps it has loaded."
+      "help": "<c=@Label>Syntax:</c> /server info\r\n\r\nDisplay which world this is and how many maps it has loaded."
     },
     {
       "name": "server restart",
       "security": 3,
-      "help": "Syntax: /server restart\r\n\r\nStop the world now with exit code 2, so the supervisor starts it again."
+      "help": "<c=@Label>Syntax:</c> /server restart\r\n\r\nStop the world now with exit code 2, so the supervisor starts it again."
     },
     {
       "name": "stuck",
       "security": 0,
-      "help": "Syntax: /stuck\r\n\r\nSend your client the position your character stands at on the server."
+      "help": "<c=@Label>Syntax:</c> /stuck\r\n\r\nSend your client the position your character stands at on the server."
+    },
+    {
+      "name": "t",
+      "security": 0,
+      "help": "<c=@Label>Syntax:</c> /t $name, $message\r\n\r\nThe same as /whisper."
     },
     {
       "name": "teleport",
       "security": 0,
-      "help": "Syntax: /teleport $name\r\n\r\nThe same as /tp."
+      "help": "<c=@Label>Syntax:</c> /teleport #map or /teleport $name\r\n\r\nThe same as /tp."
+    },
+    {
+      "name": "tell",
+      "security": 0,
+      "help": "<c=@Label>Syntax:</c> /tell $name, $message\r\n\r\nThe same as /whisper."
     },
     {
       "name": "tp",
       "security": 0,
-      "help": "Syntax: /tp $name\r\n\r\nTravel to the map $name stands for. /maps lists the names."
+      "help": "<c=@Label>Syntax:</c> /tp #map or /tp $name\r\n\r\nTravel to a map by its number, its name or a synonym. /maps lists them."
+    },
+    {
+      "name": "tr",
+      "security": 0,
+      "help": "<c=@Label>Syntax:</c> /tr $message\r\n\r\nThe same as /trade."
+    },
+    {
+      "name": "trade",
+      "security": 0,
+      "help": "<c=@Label>Syntax:</c> /trade $message\r\n\r\nSay $message on Trade chat."
+    },
+    {
+      "name": "w",
+      "security": 0,
+      "help": "<c=@Label>Syntax:</c> /w $name, $message\r\n\r\nThe same as /whisper."
+    },
+    {
+      "name": "whisper",
+      "security": 0,
+      "help": "<c=@Label>Syntax:</c> /whisper $name, $message\r\n\r\nSend $message to the player named $name, wherever that player is."
     }
   ]
 }

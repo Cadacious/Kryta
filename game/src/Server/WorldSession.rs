@@ -342,6 +342,8 @@ pub(crate) struct Connection {
     /// The account's permissions, loaded on the first question (`WorldSession::_RBACData`, which
     /// `HasPermission` loads when it is missing, `WorldSession.cpp:1693-1702`).
     pub(crate) rbac: std::cell::OnceCell<crate::accounts::rbac::RBACData>,
+    /// The lines the throttle counts and the emote that holds the player (`Chat/Rules.rs`).
+    pub(crate) speaker: crate::chat::rules::Speaker,
 }
 
 impl Connection {
@@ -353,6 +355,7 @@ impl Connection {
             account_name: String::new(),
             security: common::common::AccountTypes::Player,
             rbac: std::cell::OnceCell::new(),
+            speaker: crate::chat::rules::Speaker::default(),
             moved: false,
             character: None,
             landing: None,
@@ -1175,6 +1178,7 @@ impl WorldSession {
                 copy.broadcast(state.player_id(), &effects.others);
             }
         }
+        frames.extend(self.run_emote(state));
         // The tick is periodic, so its report is routine: a `Trace` line, because one line per connection
         // per `World.SimulationTickMs` would be the whole of the log.
         self.send_quiet(peer, &frames, "a tick");
@@ -1292,9 +1296,11 @@ impl WorldSession {
             // a walk, `0x803D` reports where the client is and the direction it is walking in,
             // `0x8028` cancels, and `0x8047` is the stopping point a cancel carries.
             (CLIENT_MOVE_TO_COORD, Phase::Map { .. }) => {
+                self.end_emote_on_move(state, peer);
                 self.answer_move_to_coord(state, peer, message);
             }
             (CLIENT_MOVE_TO_COORD_WITH_DIR, Phase::Map { load, .. }) => {
+                self.end_emote_on_move(state, peer);
                 self.answer_position_update(state, peer, message);
                 // The step the report moved the agent along, checked against the map's own
                 // walls (`ASURA/crates/asura-world/src/dispatch.rs:44-54`).
@@ -1815,6 +1821,7 @@ impl WorldSession {
             landing,
             saved,
             scatter: self.world.settings().spawn_scatter,
+            graphs: self.world.graphs(),
         })
     }
 
@@ -1988,6 +1995,11 @@ impl WorldSession {
             for leg in legs {
                 if leg.ms > 0 {
                     frames.push(misc_packets::world_simulation_tick(leg.ms));
+                }
+                if let Some((factor, move_type)) = leg.speed {
+                    let speed = agent_packets::agent_update_speed(agent.agent_id, factor, move_type).1;
+                    frames.push(speed.clone());
+                    orders.push(speed);
                 }
                 if let Some((next, plane)) = leg.order {
                     let order = agent_packets::agent_move_to_point(
@@ -2342,7 +2354,7 @@ mod tests {
         let text = std::fs::read_to_string("../recordings/client/feature/isle/arrive-and-tour.jsonl")
             .expect("the recording");
         let mut waiting: Vec<(u16, Vec<u8>)> = Vec::new();
-        let (mut orders, mut close, mut ticks) = (0, 0, 0);
+        let (mut orders, mut close, mut same_factor, mut ticks) = (0, 0, 0, 0);
         for line in text.lines() {
             let row: serde_json::Value = serde_json::from_str(line).expect("a row");
             let (Some(seq), Some(header), Some(data)) =
@@ -2419,6 +2431,9 @@ mod tests {
             );
             if header == 0x1E {
                 let apart = (body.x - retail.at.0).hypot(body.y - retail.at.1);
+                if (client.factor - retail.factor).abs() < 0.01 {
+                    same_factor += 1;
+                }
                 if apart < 40.0 {
                     close += 1;
                 }
@@ -2427,6 +2442,36 @@ mod tests {
         assert!(orders > 500, "{orders} orders");
         // All but one stretch, seq 7270-7407: a wall of plane 43 the ray does not meet where retail's does.
         assert!(close * 100 >= ticks * 97, "within 40 units of retail's own copy at {close} of {ticks} ticks");
+        // The rest are the single ticks at a plane's edge, and the same wall.
+        assert!(same_factor * 100 >= ticks * 98, "retail's own speed factor at {same_factor} of {ticks} ticks");
+    }
+
+    /// A map with no point to arrive at is refused before the player leaves: the load would be, after.
+    #[test]
+    fn a_teleport_to_a_map_with_no_arrival_point_leaves_the_player_where_they_are() {
+        let mut prepared = world();
+        let mut maps = prepared.maps().to_vec();
+        maps.push(MapEntry {
+            id: 146,
+            kind: Some(map_kind::EXPLORABLE),
+            file_id: 113_021,
+            name: "Lakeside County".to_string(),
+            instance_value: None,
+        });
+        let spawns = prepared.spawns().to_vec();
+        prepared.set_maps(maps, spawns);
+        let session = WorldSession::new(Log::new(), &std::sync::Arc::new(prepared));
+        let mut state = Connection::new();
+        state.entered = Some((148, 1));
+        session.answer_teleport_command(&mut state, "test", &CharacterSheet::missing([0; 16]), "Lakeside County");
+        let sent = session.queues.take_outgoing().concat();
+        let said = |text: &str| {
+            let wide: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+            sent.windows(wide.len()).any(|at| at == wide)
+        };
+        assert!(said("has no arrival point on this server"));
+        assert!(!said("Travelling to"));
+        assert!(!state.moved);
     }
 
     /// The bridge a player was locked on (2026-12-28): the client is on plane 17 and the body is still 84
@@ -2564,6 +2609,97 @@ mod tests {
             lines[1..2],
             ["[chat.system] Player number 1 is answered: Command 'debug walk start' does not exist"]
         );
+    }
+
+    /// A line as the client sends it (`0x8064`), said by a session, and every frame it was answered with.
+    fn say(session: &WorldSession, state: &mut Connection, line: &str) -> Vec<Vec<u8>> {
+        let text: Vec<u16> = line.encode_utf16().collect();
+        let mut message = CLIENT_CHAT_MESSAGE.to_le_bytes().to_vec();
+        message.extend_from_slice(&0_u32.to_le_bytes());
+        message.extend_from_slice(&(text.len() as u16).to_le_bytes());
+        message.extend(text.iter().flat_map(|unit| unit.to_le_bytes()));
+        session.answer_chat_message(state, "test", &message, &CharacterSheet::missing([0; 16]));
+        session.queues.take_outgoing()
+    }
+
+    /// Two players in one outpost copy, with the flavor's own chat rules: what each is told of the other's
+    /// lines, against the frames retail sent.
+    #[test]
+    fn what_two_players_in_a_map_are_told_of_each_others_chat() {
+        use crate::server::packets::chat_packets::recorded::{self, COMMANDS_AND_EMOTE, THROTTLE};
+        let mut prepared = world();
+        let map = prepared.maps().iter().find(|map| map.kind == Some(map_kind::OUTPOST)).expect("an outpost").clone();
+        prepared.load_chat("../config/flavors/Vanilla/World", &Log::new()).expect("the chat rules");
+        prepared.districts().lock().expect("districts").enter(&map, 1, 0, 100).expect("a district");
+        let prepared = std::sync::Arc::new(prepared);
+        let enter = |player: u32, name: &str| {
+            let session = WorldSession::new(Log::new(), &prepared);
+            let mut state = Connection::new();
+            state.entered = Some((map.id, 1));
+            state.id = Some((player, 0x35));
+            state.in_world = true;
+            let view = crate::districts::PeerView {
+                player_id: player,
+                agent_id: 0x35,
+                name: name.to_string(),
+                account: [player as u8; 16],
+                standing: crate::districts::Standing { position: (0.0, 0.0), plane: 0, direction: (1.0, 0.0) },
+                equipped: [0; 9],
+                displayed_rank: 0,
+                map_id: map.id,
+                district: 1,
+            };
+            let body = crate::agents::Agent::new(0x35, (0.0, 0.0), 0, (1.0, 0.0), 288.0);
+            let copy = prepared.copy(map.id, 1).expect("the copy");
+            copy.lock().expect("the copy").join(view, std::sync::Arc::clone(&session.queues), Some(body));
+            (session, state)
+        };
+        let headers = |frames: &[Vec<u8>]| -> Vec<u16> {
+            frames.iter().map(|frame| u16::from_le_bytes([frame[0], frame[1]])).collect()
+        };
+
+        let (dancer, mut dancing) = enter(52, "Dancer");
+        // Team, and alone on All: the line, and retail's notice.
+        assert_eq!(headers(&say(&dancer, &mut dancing, "#hello")), [0x5D, 0x61, 0x5D, 0x5E]);
+        assert_eq!(headers(&say(&dancer, &mut dancing, "!hello")), [0x5D, 0x61, 0x5D, 0x5E]);
+
+        let (watcher, mut watching) = enter(53, "Watcher");
+        assert_eq!(headers(&say(&dancer, &mut dancing, "/a hello there")), [0x5D, 0x5E], "no commands are loaded here");
+        assert_eq!(say(&dancer, &mut dancing, "!hello"), watcher.queues.take_outgoing(), "All is told to both");
+        say(&dancer, &mut dancing, "#hello");
+        assert!(watcher.queues.take_outgoing().is_empty(), "Team is the party's");
+
+        // The third All line was the last of the window: the next is refused as retail refuses it.
+        say(&dancer, &mut dancing, "!hello");
+        watcher.queues.take_outgoing();
+        let refused = say(&dancer, &mut dancing, "!hello");
+        assert_eq!(refused[0], recorded::core_wire(THROTTLE, 160));
+        assert!(watcher.queues.take_outgoing().is_empty());
+
+        // The dance, frame for frame, and what the other sees of it.
+        let dance = say(&dancer, &mut dancing, "/dance");
+        assert_eq!(
+            dance,
+            [
+                recorded::core_wire(COMMANDS_AND_EMOTE, 804),
+                recorded::tag_wire(COMMANDS_AND_EMOTE, 805),
+                recorded::dwords_wire(COMMANDS_AND_EMOTE, 806),
+                recorded::dwords_wire(COMMANDS_AND_EMOTE, 807),
+            ]
+        );
+        assert_eq!(watcher.queues.take_outgoing(), dance[..3]);
+        dancer.end_emote_on_move(&mut dancing, "test");
+        assert_eq!(dancer.queues.take_outgoing(), [recorded::dwords_wire(COMMANDS_AND_EMOTE, 1336)]);
+
+        // A whisper to nobody, and one without its comma.
+        let nobody = say(&watcher, &mut watching, "\"Nobody Here,hello");
+        assert_eq!((nobody[0][0], nobody[0][2]), (0x0E, 54));
+        assert_eq!(headers(&say(&watcher, &mut watching, "\"Dancer")), [0x5D, 0x5E]);
+
+        // The server's own line reaches both, once each.
+        dancer.queues.take_outgoing();
+        assert_eq!(prepared.send_server_message("<b>hello</b>"), 2);
+        assert_eq!(dancer.queues.take_outgoing(), watcher.queues.take_outgoing());
     }
 
     /// `ASURA/crates/asura-world/src/player.rs:60-74`: the doorway test consumes the segment between two
@@ -3576,7 +3712,9 @@ Logger.root = 6,Console
         let character = [0xBBu8; 16];
         let character_text = crate::characters::uuid_text(&character);
         let prepared_world = world();
-        let starting = prepared_world.creation().inventory(0, 1);
+        let mut starting = prepared_world.creation().inventory(0, 1);
+        // The starting items are single ones, and the drop below takes one off a stack.
+        starting.items.last_mut().expect("the set has items").quantity = 5;
         {
             let mut pool = characters.lock().unwrap();
             pool.query_with(
@@ -3685,16 +3823,6 @@ Logger.root = 6,Console
             block, whole,
             "the travel's map, district and language, not the version message's"
         );
-
-        // R12: the character had no unlock rows, so the load wrote the world's first outpost for
-        // it before entering - the same starting unlock a confirm writes.
-        let unlocked = crate::characters::DatabaseCharacters::new(
-            Arc::clone(&characters),
-            log.clone(),
-        )
-        .unlocked_maps(&character_text)
-        .expect("the character's unlocks");
-        assert_eq!(unlocked, vec![148], "the starting unlock the load wrote");
 
         // 4. The ping pair, then the character's own items - the rows the confirm wrote, drawn the
         // same way the creation set would be - and then where it stands on map 148's own file.

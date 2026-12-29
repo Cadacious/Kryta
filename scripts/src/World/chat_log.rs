@@ -1,7 +1,7 @@
 //! `chat_log`: what players say, in the log.
 //!
 //! AzerothCore: `src/server/scripts/World/chat_log.cpp` at 30a36ec4d - the same loggers and the same words,
-//! under `ChatLog.Enable`. Whisper, guild and officer lines arrive with those channels. No line names a
+//! under `ChatLog.Enable`. Guild and officer lines arrive with those channels. No line names a
 //! language: this client's chat has none.
 
 use common::logging::{Log, LogLevel};
@@ -22,7 +22,7 @@ impl PlayerScript for ChatLogScript {
         world: &World,
         log: &Log,
         player: &str,
-        target: ChatTarget,
+        target: ChatTarget<'_>,
         msg: &str,
     ) -> bool {
         if !world.settings().chat_log {
@@ -38,6 +38,10 @@ impl PlayerScript for ChatLogScript {
             ChatTarget::Channel(name) => (
                 "chat.channel",
                 format!("Player {player} tells channel {name}: {msg}"),
+            ),
+            ChatTarget::Whisper(receiver) => (
+                "chat.whisper",
+                format!("Player {player} whisper {receiver}: {msg}"),
             ),
         };
         log.out(LogLevel::Info, kind, line);
@@ -79,6 +83,7 @@ mod tests {
             (ChatTarget::Say, "hello"),
             (ChatTarget::Party, "team"),
             (ChatTarget::Channel("Trade"), "wts"),
+            (ChatTarget::Whisper("Rurik"), "psst"),
         ] {
             assert!(mgr.on_player_can_use_chat(&world, &log, "Tester", target, msg));
         }
@@ -91,6 +96,7 @@ mod tests {
                 "[chat.say] Player Tester says: hello",
                 "[chat.party] Player Tester tells party with leader <unknown>: team",
                 "[chat.channel] Player Tester tells channel Trade: wts",
+                "[chat.whisper] Player Tester whisper Rurik: psst",
             ]
         );
     }

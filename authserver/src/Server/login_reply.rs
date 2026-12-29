@@ -276,6 +276,27 @@ pub fn host_blob(address: std::net::SocketAddr) -> [u8; GAME_SERVER_HOST_LEN] {
     host
 }
 
+/// `AUTH_SMSG_WHISPER_RECEIVED` (`0x000C`): a whisper to this account's player - a number, the sender's name
+/// (at most 19 units) and the words (at most 255).
+///
+/// The layout is `research/Headquarter/code/client/chat.c:235-270`; the number, which Headquarter leaves
+/// unnamed, is the 0 Preforged sends (`research/preforged-source/src/runtime/gw_social_wire.h:43-47`).
+pub fn whisper_received(sender: &str, text: &str) -> Vec<u8> {
+    let mut body = 0u32.to_le_bytes().to_vec();
+    write_counted_utf16(&mut body, sender, 19);
+    write_counted_utf16(&mut body, text, 255);
+    frame(0x000C, body)
+}
+
+#[cfg(test)]
+#[test]
+fn a_whisper_is_a_number_the_sender_and_the_words() {
+    assert_eq!(
+        whisper_received("Ab", "x"),
+        [0x0C, 0, 0, 0, 0, 0, 2, 0, 0x41, 0, 0x62, 0, 1, 0, 0x78, 0]
+    );
+}
+
 /// A frame: the `u16` header, then the body. No length field - that is the whole protocol's rule.
 fn frame(header: u16, body: Vec<u8>) -> Vec<u8> {
     let mut out = Vec::with_capacity(2 + body.len());

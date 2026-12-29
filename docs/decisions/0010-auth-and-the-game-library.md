@@ -15,8 +15,8 @@ answers, and a destination for each piece.
 
 ## The inventory
 
-Every use of `game` in the auth program, by what it is for. `game::` appears 38 times across six
-files; the categories below are the whole of it, and each one is named by the first place it appears.
+Every use of `game` in the auth program, by what it is for. The categories below are the
+whole of it, and `authserver/tests/separation.rs` holds the program to them.
 
 | what auth uses | where | is, in ASURA's layering |
 |---|---|---|
@@ -24,6 +24,7 @@ files; the categories below are the whole of it, and each one is named by the fi
 | the gameplay version message: `game::server::protocol::{GameVersion, GAME_CMSG_VERSION_LEN}` | `Server/front_door.rs:24`, `Server/session.rs:2139-2150` | the **protocol** layer (`asura-protocol`), which both services link |
 | the character's rows: `game::characters::{DatabaseCharacters, uuid_text, CHARACTER_SETTINGS_LEN}` | `Server/characters.rs:8`, `Server/session.rs:557,652,794,810,951,988,1016` | the **store** layer (`asura-store`), which both services link |
 | the travel hand-off row: `game::maps::{DatabaseTravels, Travel}` | `main.rs:301`, `Server/session.rs:110,1168-1179` | the **store** layer: a row the world claims |
+| the whisper on its way: `game::chat::whispers::{DatabaseWhispers, Whisper}` | `main.rs`, `Server/session.rs`, `take_whispers` | the **store** layer: a row the world writes and the login tells |
 | the account table: `game::accounts::DatabaseAccounts` | `main.rs:356`, `Server/session.rs:113,172` | the login's own table, read through a game noun |
 | where a character enters: `game::maps::placement::{place, Requested, Character, Substituted, MAP_KINDS}` | `Server/session.rs:1075-1111` | the **rules** layer (`asura-rules`), a pure function |
 
@@ -53,9 +54,9 @@ Measured against that, `crates/asura-auth/Cargo.toml` depends on `asura-protocol
 
 ## The decision
 
-**This tree keeps the edge, and it is bounded to the six categories above.** The reasons:
+**This tree keeps the edge, and it is bounded to the seven categories above.** The reasons:
 
-1. **The reference's chain has no layer for four of the six.** Its per-table repositories are game
+1. **The reference's chain has no layer for five of the seven.** Its per-table repositories are game
    nouns (`game/Characters/`, `game/Maps/`), its protocol is `shared`, and it has no rules crate at all.
    A login that must compose a character list and decide a map - which AzerothCore's authserver never
    does, because in AzerothCore the world answers the character list - reaches those nouns by the

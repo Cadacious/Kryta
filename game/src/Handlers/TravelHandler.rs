@@ -346,9 +346,8 @@ impl WorldSession {
     ///
     /// A teleport is not a position change - it is a **server transfer**, the same cycle a portal
     /// starts, so it ends in `begin_transfer` exactly as the client's own request does. GWPS's
-    /// three refusals are here verbatim, in its order: an argument that names nothing, an alias its
-    /// table does not list (`Unknown map name. Type /maps.`), a target with no map config, a target
-    /// this world has no row for, and finally the command's own "You are already here."
+    /// refusals are here, in its order: an argument that names nothing, a name no
+    /// map has (`Unknown map name. Type /maps.`), a target this world has no row for, and finally the command's own "You are already here."
     ///
     /// What is not here, and is named rather than hidden: the working implementation also loads a
     /// destination on demand (`--on-demand`, `travel.rs:216-247`); this world has no such switch, so a
@@ -366,35 +365,13 @@ impl WorldSession {
             self.answer_line(state, peer, "Unknown command");
             return;
         }
-        // The alias table, not the map names: GWPS accepts `lakeside` as well as
-        // `lakeside county`, so matching against a map's own name would refuse half the aliases its
-        // own `/maps` prints.
-        // The map and what the log calls it: GWPS's table first, and then this world's own pack
-        // (`chat::pack_target`, this tree's own: a map `/maps` lists by its own name, or by id).
-        let (map_id, label) = match crate::chat::travel_target(argument) {
-            Some(target) => {
-                if !target.hosted {
-                    // `GmCommands.c:180-190`: GWPS refuses a target with no `GmMapConfig` rather
-                    // than letting its map load fall back to Kamadan.
-                    self.answer_line(
-                        state,
-                        peer,
-                        &format!("{} is not on this server.", target.label),
-                    );
-                    return;
-                }
-                (target.map_id, target.label.to_string())
-            }
-            None => match crate::chat::pack_target(argument, self.world.maps()) {
-                Some(map) => (map.id, map.name.clone()),
-                None => {
-                    // `GmCommands.c:172-177`: "Unknown map name. Type /maps." - GWPS's own
-                    // sentence, sent on the answer channel (`GmChat.c:116-143`).
-                    self.answer_line(state, peer, "Unknown map name. Type /maps.");
-                    return;
-                }
-            },
+        let Some(map) = crate::chat::find_map(argument, self.world.maps(), &self.world.synonyms()) else {
+            // `GmCommands.c:172-177`: "Unknown map name. Type /maps." - GWPS's own sentence, sent on
+            // the answer channel (`GmChat.c:116-143`).
+            self.answer_line(state, peer, "Unknown map name. Type /maps.");
+            return;
         };
+        let (map_id, label) = (map.id, map.name.clone());
         let Some(destination) = self
             .world
             .maps()
@@ -414,6 +391,27 @@ impl WorldSession {
             // instance the character stands in is GWPS's "You are already here." and nothing
             // more.
             self.answer_line(state, peer, "You are already here.");
+            return;
+        }
+        // Refused here, while the player still stands somewhere: a map with no point to arrive at refuses
+        // the load (`Agents/Entry.rs`), which is after the client has left. AzerothCore checks the
+        // destination before it teleports (`MapMgr::IsValidMapCoord`, `cs_tele.cpp:111-115`). A travel
+        // forgets the saved position, so the map's own points are all there is.
+        if crate::agents::entry_point(&crate::agents::Entering {
+            map: &destination,
+            spawns: self.world.spawns(),
+            landing: None,
+            saved: None,
+            scatter: self.world.settings().spawn_scatter,
+            graphs: self.world.graphs(),
+        })
+        .is_none()
+        {
+            self.answer_line(
+                state,
+                peer,
+                &format!("{label} has no arrival point on this server. You stay where you are."),
+            );
             return;
         }
         // Said before the redirect, which is the last thing this connection is sent.

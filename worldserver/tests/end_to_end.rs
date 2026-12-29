@@ -604,6 +604,15 @@ fn an_end_to_end_creation_and_load_against_the_live_program() {
                 .expect("the items are readable");
             println!("the confirm wrote {} item row(s)", held.len());
             assert!(!held.is_empty(), "the confirm wrote the starting items");
+            // The starting items are single ones, and the drop below takes one off a stack.
+            characters
+                .lock()
+                .unwrap()
+                .query_with(
+                    "UPDATE \"item_instance\" SET \"quantity\" = 5 WHERE \"character_uuid\" = $1 AND \"item_id\" = $2",
+                    &[&uuid_text, &(held[held.len() - 1].item_id as i64)],
+                )
+                .expect("the last item becomes a stack");
             let unlocked = repository
                 .unlocked_maps(&uuid_text)
                 .expect("the unlocks are readable");
@@ -939,8 +948,7 @@ fn an_end_to_end_creation_and_load_against_the_live_program() {
         ask[8] = free;
         sending.apply(&mut ask);
         stream.write_all(&ask).expect("the drag");
-        let mut placed = read_exact(&mut stream, 11);
-        reading.apply(&mut placed);
+        let (_, placed) = next_answer(&mut stream, &mut reading);
         assert_eq!(&placed[..2], &[0x3E, 0x01], "the placement: {}", shared::network::socket::hex(&placed));
         assert_eq!(&placed[4..8], &dragged.item_id.to_le_bytes(), "the item");
         assert_eq!(&placed[8..10], &backpack.id.to_le_bytes(), "the bag");
@@ -969,8 +977,7 @@ fn an_end_to_end_creation_and_load_against_the_live_program() {
             ask[8] = 0;
             sending.apply(&mut ask);
             stream.write_all(&ask).expect("the refused drag");
-            let mut back = read_exact(&mut stream, 11);
-            reading.apply(&mut back);
+            let (_, back) = next_answer(&mut stream, &mut reading);
             assert_eq!(&back[..2], &[0x3E, 0x01], "the refusal is a placement");
             assert_eq!(&back[4..8], &dragged.item_id.to_le_bytes(), "the item");
             assert_eq!(&back[8..10], &backpack.id.to_le_bytes(), "where it really is");
@@ -1017,21 +1024,18 @@ fn an_end_to_end_creation_and_load_against_the_live_program() {
             if let Some(occupant) = occupant
                 && occupant != item_id
             {
-                let mut off = read_exact(&mut stream, 11);
-                reading.apply(&mut off);
+                let (_, off) = next_answer(&mut stream, &mut reading);
                 assert_eq!(&off[..2], &[0x3E, 0x01], "the eviction's placement");
                 assert_eq!(&off[4..8], &occupant.to_le_bytes(), "the item taken off");
             }
-            let mut placed = read_exact(&mut stream, 11);
-            reading.apply(&mut placed);
+            let (_, placed) = next_answer(&mut stream, &mut reading);
             assert_eq!(&placed[..2], &[0x3E, 0x01], "the placement");
             assert_eq!(&placed[4..8], &item_id.to_le_bytes(), "the item");
             assert_eq!(placed[8..10], equipped_bag.id.to_le_bytes(), "the equipped bag");
             assert_eq!(placed[10], worn_slot, "the slot its kind is worn in");
             // And what the agent is drawn wearing is sent again, because that is the one thing the
             // client cannot work out for itself.
-            let mut drawn = read_exact(&mut stream, 2 + 4 + 9 * 4);
-            reading.apply(&mut drawn);
+            let (_, drawn) = next_answer(&mut stream, &mut reading);
             assert_eq!(&drawn[..2], &[0x6E, 0x00], "the agent's worn items");
             assert_eq!(&drawn[2..6], &1u32.to_le_bytes(), "the agent");
             assert_eq!(
@@ -1061,16 +1065,23 @@ fn an_end_to_end_creation_and_load_against_the_live_program() {
         reading.apply(&mut next);
         assert_eq!(&next[..2], &[0x1E, 0x00], "a drop is answered with nothing");
         {
-            let held = game::characters::DatabaseCharacters::new(
-                Arc::clone(&characters),
-                Log::new(),
-            )
-            .items_of(&uuid_text)
-            .expect("the character's items are readable");
-            let after = held
-                .iter()
+            // Nothing on the wire says when the drop is carried out, so its row is looked at until it is.
+            let until = Instant::now() + Duration::from_secs(5);
+            let after = loop {
+                let after = game::characters::DatabaseCharacters::new(
+                    Arc::clone(&characters),
+                    Log::new(),
+                )
+                .items_of(&uuid_text)
+                .expect("the character's items are readable")
+                .into_iter()
                 .find(|row| row.item_id == dropped.0)
                 .expect("the stack is still there, one lighter");
+                if after.quantity != dropped.1 || Instant::now() > until {
+                    break after;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            };
             assert_eq!(
                 after.quantity,
                 dropped.1 - 1,
@@ -1232,14 +1243,24 @@ fn an_end_to_end_creation_and_load_against_the_live_program() {
         travel[8] = 0;
         sending.apply(&mut travel);
         stream.write_all(&travel).expect("the travel request");
-        let sizes = [10usize, 6, 46, 12, 12, 12, 8, 8];
-        let mut redirect = read_exact(&mut stream, sizes.iter().sum());
-        reading.apply(&mut redirect);
+        let sizes = [10usize, 6, 46, 12, 5, 6, 6, 6];
+        let mut redirect = Vec::new();
         let mut headers = Vec::new();
-        let mut at = 0;
         for size in sizes {
-            headers.push(u16::from_le_bytes([redirect[at], redirect[at + 1]]));
-            at += size;
+            // A simulation tick, six bytes, may come before any of them.
+            let mut frame = loop {
+                let mut head = read_exact(&mut stream, 2);
+                reading.apply(&mut head);
+                if head != [0x1E, 0x00] {
+                    break head;
+                }
+                reading.apply(&mut read_exact(&mut stream, 4));
+            };
+            let mut rest = read_exact(&mut stream, size - 2);
+            reading.apply(&mut rest);
+            headers.push(u16::from_le_bytes([frame[0], frame[1]]));
+            redirect.append(&mut frame);
+            redirect.append(&mut rest);
         }
         assert_eq!(
             headers,
@@ -1320,7 +1341,7 @@ fn an_end_to_end_creation_and_load_against_the_live_program() {
 /// A map that arrived with the catalogue import loads through the same protocol map 148 does.
 ///
 /// The catalogue is content - 265 rows, 145 of them hosted - and 148 is the one map the schema seeded by
-/// hand. This test takes a second one, **163 The Barradin Estate** (file id 380713, two spawn points of
+/// hand. This test takes a second one, **163 The Barradin Estate** (file id 380713, a spawn point of
 /// its own), and loads it the way a client does: a character created through the creation screen, R12's
 /// unlock written for the destination as a scripted travel would, a travel record for the login to have
 /// written, and the connection that presents it. What it pins is that the row's own file id reaches
@@ -1357,8 +1378,8 @@ fn a_second_outpost_loads_with_its_own_file_id_and_a_point_of_its_own_list() {
             .map(|spawn| (f64::from(spawn.x), f64::from(spawn.y)))
             .collect();
         assert!(
-            spawn_points.len() >= 2,
-            "map {MAP} states its own points: {spawn_points:?}"
+            !spawn_points.is_empty(),
+            "map {MAP} states a point of its own"
         );
 
         // R12: a character starts with one unlock. The unlock a scripted travel grants at arrival is

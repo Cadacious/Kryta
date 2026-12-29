@@ -324,8 +324,8 @@ pub fn world_status(
 /// Build both outputs of the existing map-list operation.
 ///
 /// ASURA: `crates/asura-world/src/chat.rs:41-102,288-324`.
-pub fn map_targets(maps: &[crate::world::MapEntry]) -> crate::chat::MappedMaps {
-    crate::chat::maps_answer(maps)
+pub fn map_targets(world: &crate::world::World) -> crate::chat::MappedMaps {
+    crate::chat::maps_answer(world.maps(), world.spawns(), &world.synonyms())
 }
 
 /// The alias table, presented to an operator: the table the chat surface only logs.
@@ -334,7 +334,7 @@ pub fn list_targets(
     world: &crate::world::World,
     _agent: Option<&crate::agents::Agent>,
 ) -> Result<Outcome, Refusal> {
-    Ok(Outcome::text(map_targets(world.maps()).table.join("\n")))
+    Ok(Outcome::text(map_targets(world).table.join("\n")))
 }
 
 /// `/maps`: the alias table, the chat half sent and the table logged - GWPS's two outputs.
@@ -343,7 +343,7 @@ pub fn chat_maps(
     world: &crate::world::World,
     _agent: Option<&crate::agents::Agent>,
 ) -> Result<Outcome, Refusal> {
-    let answer = map_targets(world.maps());
+    let answer = map_targets(world);
     Ok(Outcome::logged(answer.chat, answer.table))
 }
 

@@ -109,6 +109,9 @@ fn run(args: &[String]) -> Result<(), String> {
         log.clone(),
     ));
 
+    // The whispers a world puts on their way, told on the login connection of whom they are for.
+    let whispers = Arc::new(game::chat::whispers::DatabaseWhispers::new(Arc::clone(&login)));
+
     refuse_an_empty_world_list(&worlds, &log)?;
 
     // Stage 8. Reference: `sAuthSocketMgr.StartNetwork(*ioContext, bindIp, port)`, then the signal
@@ -152,6 +155,7 @@ fn run(args: &[String]) -> Result<(), String> {
         &front_door,
         &characters_store,
         &travels,
+        &whispers,
         &game_accounts,
         placement,
     );
@@ -433,6 +437,7 @@ fn bootstrap_first_account(
         let token = record.required("password")?;
         let user_id = record
             .text("user_id")?
+            .map(|id| game::accounts::stored_user_id(&id))
             .unwrap_or_else(|| format!("00000000-0000-0000-0000-{:012X}", 0));
         let empty = login
             .query_with("SELECT count(*)::text FROM \"account\"", &[])
@@ -988,6 +993,7 @@ fn session_factory(
     front_door: &Arc<crate::server::FrontDoor>,
     characters_store: &Arc<crate::server::DatabaseCharacters>,
     travels: &Arc<game::maps::DatabaseTravels>,
+    whispers: &Arc<game::chat::whispers::DatabaseWhispers>,
     game_accounts: &Arc<game::accounts::DatabaseAccounts>,
     placement: Placement,
 ) -> SessionFactory {
@@ -997,6 +1003,7 @@ fn session_factory(
     let front_door = Arc::clone(front_door);
     let characters = Arc::clone(characters_store);
     let travels = Arc::clone(travels);
+    let whispers = Arc::clone(whispers);
     let accounts = Arc::clone(game_accounts);
     let Placement {
         creation_map,
@@ -1014,6 +1021,7 @@ fn session_factory(
                 Some(Arc::clone(&characters)),
             )
             .with_travels(Arc::clone(&travels))
+            .with_whispers(Arc::clone(&whispers))
             .with_accounts(Arc::clone(&accounts))
             .with_logins(Arc::clone(&logins))
             .with_placement(creation_map, fallback_outpost),

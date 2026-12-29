@@ -118,7 +118,28 @@ pub struct Leg {
     pub to: (f32, f32),
     /// The next point, and the plane the body starts to it from.
     pub order: Option<(Waypoint, u16)>,
+    /// The speed factor of that order and its movement type, when it is not the one in force.
+    pub speed: Option<(f32, u8)>,
 }
+
+/// The speed factor of a movement type: 4-6 walk at 0.66, 7-8 at 0.75, everything else at 1.0
+/// (`ASURA/crates/asura-world/src/agent.rs:234`).
+fn type_speed(move_type: u8) -> f32 {
+    match move_type {
+        4..=6 => 0.66,
+        7..=8 => 0.75,
+        _ => 1.0,
+    }
+}
+
+/// The slowest a held heading walks along a wall: retail's factor there is never lower
+/// (`arrive-and-tour.jsonl` seq 108, 1755, 4155, 5924; `students.jsonl` seq 105).
+const SLOWEST_ALONG_A_WALL: f32 = 0.33;
+
+/// How far retail's factor is above the part of the heading that is walked. Measured, not explained: at
+/// the five orders where the body stood on a known point it is 0.0076-0.0087 (`ground-explorable.jsonl`
+/// seq 580, `click-unwalkable.jsonl` seq 683 and 707, `northlands-live-20261106-014922.jsonl` seq 29 and 35).
+const FACTOR_ABOVE_PROJECTION: f32 = 0.0085;
 
 impl Agent {
     /// A body standing where the connection placed it, facing the spawn point's direction.
@@ -402,9 +423,27 @@ impl Agent {
     fn next_point(&mut self) -> Option<Waypoint> {
         let next = *self.motion.waypoints.get(self.motion.waypoint_idx)?;
         self.motion.waypoint_idx += 1;
+        if let Some(heading) = self.motion.heading {
+            self.move_speed = type_speed(self.move_type) * self.along_heading(heading, next.pos);
+        }
         self.set_destination(next.pos);
         self.motion.destination_cell = next.trap_id;
         Some(next)
+    }
+
+    /// How much of a held heading is walked on the way to `to`: 1 in the open, less along a wall.
+    ///
+    /// Retail tells it as the speed factor before the order (`0x002B`, then `0x0029`). Over the live
+    /// recordings the factor is the cosine between the heading and the way from the body to the point, to
+    /// within 0.01 (`docs/port/09-parity-audit.md`, 7d).
+    fn along_heading(&self, heading: (f32, f32), to: Pos) -> f32 {
+        let way = (to.x - self.position.0, to.y - self.position.1);
+        let lengths = way.0.hypot(way.1) * heading.0.hypot(heading.1);
+        if lengths == 0.0 {
+            return 1.0;
+        }
+        let projection = (way.0 * heading.0 + way.1 * heading.1) / lengths;
+        (projection + FACTOR_ABOVE_PROJECTION).clamp(SLOWEST_ALONG_A_WALL, 1.0)
     }
 
     /// Point at `destination` and start moving (`agent.rs:180`).
@@ -450,9 +489,8 @@ impl Agent {
 
     /// Replace the previous order and announce a manual walk (`agent.rs:222`).
     ///
-    /// The reply order is the live capture's (direction, type, destination), and the types carry the
-    /// speed factors GWPS's own table does: 4-6 walk at 0.66, 7-8 at 0.75, everything else at
-    /// 1.0. With no points nothing is sent and the walk in progress goes on, as the client's copy does.
+    /// The reply order is the live capture's (direction, speed factor, destination); the factor is the
+    /// type's own, less along a wall ([`Agent::along_heading`]). With no points nothing is sent and the walk in progress goes on, as the client's copy does.
     pub fn begin_manual_walk(
         &mut self,
         waypoints: Vec<Waypoint>,
@@ -468,11 +506,6 @@ impl Agent {
         } else {
             (0.0, 0.0)
         };
-        let speed = match move_type {
-            4..=6 => 0.66,
-            7..=8 => 0.75,
-            _ => 1.0,
-        };
         let mut reply = Vec::new();
         let dx = direction.0 - self.move_direction.0;
         let dy = direction.1 - self.move_direction.1;
@@ -483,17 +516,21 @@ impl Agent {
                 move_type,
             ));
         }
-        if self.move_type != move_type || self.move_speed != speed {
+        let told = (self.move_type, self.move_speed);
+        self.move_type = move_type;
+        self.move_direction = direction;
+        self.motion.waypoints = waypoints;
+        self.motion.waypoint_idx = 0;
+        self.motion.heading = Some(heading);
+        let first = self.next_point();
+        if told != (self.move_type, self.move_speed) {
             reply.push(crate::server::packets::agent_packets::agent_update_speed(
                 self.agent_id,
-                speed,
+                self.move_speed,
                 move_type,
             ));
         }
-        self.move_type = move_type;
-        self.move_speed = speed;
-        self.move_direction = direction;
-        if let Some(first) = self.begin_walk(waypoints) {
+        if let Some(first) = first {
             reply.push(crate::server::packets::agent_packets::agent_move_to_point(
                 self.agent_id,
                 (first.pos.x, first.pos.y),
@@ -501,7 +538,6 @@ impl Agent {
                 self.plane,
             ));
         }
-        self.motion.heading = Some(heading);
         reply
     }
 
@@ -556,7 +592,7 @@ impl Agent {
             let from = self.position;
             let speed = self.motion.speed;
             if speed == 0.0 {
-                legs.push(Leg { ms: left, from, to: from, order: None });
+                legs.push(Leg { ms: left, from, to: from, order: None, speed: None });
                 return legs;
             }
             let destination = self.motion.destination;
@@ -568,13 +604,14 @@ impl Agent {
                 self.position.0 += (destination.x - from.0) * step;
                 self.position.1 += (destination.y - from.1) * step;
                 self.motion.cell = None;
-                legs.push(Leg { ms: left, from, to: self.position, order: None });
+                legs.push(Leg { ms: left, from, to: self.position, order: None, speed: None });
                 return legs;
             }
             let ms = needed as u32;
             self.position = (destination.x, destination.y);
             self.plane = destination.plane;
             self.motion.cell = Some(self.motion.destination_cell);
+            let told = self.move_speed;
             let mut next = self.next_point();
             if next.is_none()
                 && let Some(heading) = self.motion.heading
@@ -590,7 +627,13 @@ impl Agent {
                 let cell = self.motion.cell;
                 self.motion = Motion { cell, ..Motion::default() };
             }
-            legs.push(Leg { ms, from, to: self.position, order: next.map(|next| (next, self.plane)) });
+            legs.push(Leg {
+                ms,
+                from,
+                to: self.position,
+                order: next.map(|next| (next, self.plane)),
+                speed: (self.move_speed != told).then_some((self.move_speed, self.move_type)),
+            });
             left -= ms;
             if left == 0 {
                 return legs;
@@ -717,6 +760,29 @@ mod tests {
         assert_eq!(legs[0].order, Some((point(796.8, 0, 9), 0)));
         assert!((agent.position.0 - 57.6).abs() < 0.001);
         assert!(agent.motion.heading.is_some(), "and the key is still held");
+    }
+
+    /// Along a wall the body walks at the part of the heading it goes, told before the order, and at full
+    /// speed again past it: retail's own numbers, `ground-explorable.jsonl` seq 565-592.
+    #[test]
+    fn a_wall_slows_a_held_heading() {
+        let mut agent = walker();
+        agent.position = (-441.378, -1113.378);
+        let heading = (-0.9981 * 768.0, -0.0620 * 768.0);
+        let along = Waypoint { pos: Pos { x: -480.0, y: -1152.0, plane: 0 }, trap_id: 7 };
+        let reply = agent.begin_manual_walk(vec![along], heading, 1);
+        assert_eq!(reply.len(), 3, "the direction, the factor, the order");
+        assert!((agent.move_speed - 0.75817).abs() < 0.001, "{}", agent.move_speed);
+        assert_eq!(reply[1], agent_packets::agent_update_speed(1, agent.move_speed, 1));
+        assert_eq!(agent.motion.speed, 288.0 * agent.move_speed);
+        let legs = agent.advance(1000, |at, _, heading| {
+            vec![Waypoint { pos: Pos { x: at.x + heading.0, y: at.y + heading.1, plane: 0 }, trap_id: 8 }]
+        });
+        assert_eq!(legs[0].speed, Some((1.0, 1)), "past the wall");
+        // A heading the wall stops all but a part of is never slower than a third.
+        agent.position = (0.0, 0.0);
+        agent.begin_manual_walk(vec![point(100.0, 0, 7)], (1.0, 768.0), 1);
+        assert_eq!(agent.move_speed, 0.33);
     }
 
     /// A stop orders the body to the stopping point, and does not put it there.

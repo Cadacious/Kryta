@@ -500,6 +500,8 @@ fn load_maps(
     // Every skill of the pack: what an effect on a body is, and later what a cast does. AzerothCore loads
     // its spells in the same pass (`SpellMgr::LoadSpellInfoStore`).
     world.load_skills(&world_pack, log)?;
+    // The throttle and the emotes.
+    world.load_chat(&world_pack, log)?;
     // The maps this world can put a client in: a record the pack states no type or no blob for is a
     // destination the client can resolve and this world cannot load, so it is not asked for a graph
     // (`ASURA/crates/asura-world/src/catalogue.rs:54-63`).
@@ -654,6 +656,20 @@ fn load_graphs(
     let graph_dump = read_string(config, "PathGraphs", "data/path-graphs.bin")?;
     let graphs = load_path_graphs(&graph_dump, hostable, log)?;
     load_map_files(pack.map_files(), hostable, &graphs, log)?;
+    // A character that enters off the ground cannot move, and nothing else would say why.
+    for spawn in world.spawns() {
+        let at = game::terrain::Pos { x: spawn.x, y: spawn.y, plane: spawn.plane.max(0) as u16 };
+        if !graphs.is_ground(spawn.map_id as i32, at) {
+            log.out(
+                LogLevel::Warn,
+                "server.worldserver",
+                format!(
+                    "Map {}: entry point {} ({}, {}) is not on the ground of plane {}; a character entering there cannot move.",
+                    spawn.map_id, spawn.index, spawn.x, spawn.y, spawn.plane
+                ),
+            );
+        }
+    }
     world.set_graphs(graphs);
     Ok(())
 }

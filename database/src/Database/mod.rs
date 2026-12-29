@@ -21,6 +21,7 @@ pub mod pool;
 
 pub use connection::Connection;
 pub use pool::{DatabaseWorkerPool, Param};
+pub use postgres::Row;
 
 /// One of the three databases a program can open.
 ///

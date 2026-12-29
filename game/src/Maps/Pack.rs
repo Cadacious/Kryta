@@ -10,6 +10,7 @@
 //!   basic.json     the map's record: its id, kind, blob, name and instance-table value
 //!   spawns.json    where a character may stand on entry
 //!   portals.json   the walls a step crosses, and where an arrival from another map lands
+//!   synonyms.json  the other names `/tp` takes for the map
 //!   <file id>.stripped.ffna   a map made outside the game, as its editor built it
 //!   <file id>.ffna            the same map as a client compiled it, which holds its walk graph
 //! ```
@@ -19,7 +20,7 @@
 //! hosts for its clients (`authserver/src/Server/client_link.rs`, `host_maps`). A map of the game's
 //! own has neither, and its walk graph comes from the extracted cache.
 //!
-//! The last two JSON files are optional: a map with no `spawns.json` has no measured entry point, and a map with
+//! The last three JSON files are optional: a map with no `spawns.json` has no measured entry point, and a map with
 //! no `portals.json` has no doorway. A folder whose name is not the `map_id` its record states is an
 //! error, not a warning - the number is how a client names a map, and two answers cannot both be
 //! right. Catalogue readers walk recursively, so where a map sits in the tree decides nothing but
@@ -30,6 +31,7 @@ use std::path::{Path, PathBuf};
 use common::configuration::json::Document;
 use common::logging::{Log, LogLevel};
 
+use crate::maps::synonyms::{SYNONYMS_FILE, Synonyms};
 use crate::maps::{Arch, Arrival, MapSpawn};
 use crate::world::MapEntry;
 
@@ -51,6 +53,8 @@ pub struct Pack {
     /// TEMPORARY - the maps' populations, a proof of work (`docs/port/34-world-simulation.md`, "A
     /// temporary demonstration").
     populations: Vec<crate::maps::population::Population>,
+    /// The other names of the maps.
+    synonyms: Synonyms,
 }
 
 /// What one map's record states of the row the client itself holds for the map: its name, kind,
@@ -143,6 +147,7 @@ impl Pack {
                 maps_root.display()
             ));
         }
+        pack.synonyms.check(&pack.maps)?;
         log.out(
             LogLevel::Info,
             "server.worldserver",
@@ -161,6 +166,11 @@ impl Pack {
     /// Every map record, and every spawn point.
     pub fn load_maps(&self) -> Result<(Vec<MapEntry>, Vec<MapSpawn>), String> {
         Ok((self.maps.clone(), self.spawns.clone()))
+    }
+
+    /// The other names of the maps, for `/tp`.
+    pub fn synonyms(&self) -> &Synonyms {
+        &self.synonyms
     }
 
     /// Every arrival point.
@@ -271,6 +281,15 @@ impl Pack {
                 description: own_description,
             });
         }
+
+        let synonyms = folder.join(SYNONYMS_FILE);
+        let names = if synonyms.exists() {
+            let document = Document::read(&synonyms).map_err(|error| error.to_string())?;
+            document.record("")?.strings("synonyms")?.unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        self.synonyms.hold(id, folder, names);
 
         let spawns = folder.join("spawns.json");
         if spawns.exists() {
@@ -424,17 +443,19 @@ mod tests {
     fn the_shipped_pack_is_the_whole_catalogue() {
         let pack = shipped();
         let (maps, spawns) = pack.load_maps().expect("the maps");
-        // 265 records of the game's own maps, and the test map made outside the game (map 10000).
-        assert_eq!(maps.len(), 266, "every map record of the pack");
+        // The game's own maps. The ones made outside it start at 10000 and come and go.
+        let maps: Vec<_> = maps.iter().filter(|map| map.id < 10_000).collect();
+        let spawns: Vec<_> = spawns.iter().filter(|spawn| spawn.map_id < 10_000).collect();
+        assert_eq!(maps.len(), 265, "every map record of the game's own");
         // The count is the pack's own statement of what it states; map 148 states three of them.
-        assert_eq!(spawns.len(), 468, "and every entry point the pack states");
+        assert_eq!(spawns.len(), 466, "and every entry point the pack states");
         assert_eq!(pack.arches().expect("the arches").len(), 28);
         assert_eq!(pack.arrivals().expect("the arrivals").len(), 28);
 
         // A record that states a kind and a blob is a map this world can host; one that states only
         // an instance value is a destination the client can name and this world cannot load.
         let hostable = maps.iter().filter(|map| map.kind.is_some()).count();
-        assert_eq!(hostable, 146, "the hostable records");
+        assert_eq!(hostable, 145, "the hostable records");
     }
 
     /// An arrival names the map it comes from, under the file's own key (`from`, ASURA's
@@ -457,6 +478,15 @@ mod tests {
             arrivals.iter().all(|arrival| arrival.from_map != 0),
             "an arrival with source map 0 is a read that missed the file's `from` key"
         );
+        // Without its arrival a crossing lands at one of the map's other points, away from the doorway.
+        for arch in pack.arches().expect("the arches") {
+            let to = arch.to_map.expect("every arch of the pack leads somewhere");
+            assert!(
+                arrivals.iter().any(|arrival| arrival.map_id == to && arrival.from_map == arch.from_map),
+                "map {to} states no arrival from {}",
+                arch.from_map
+            );
+        }
     }
 
     #[test]
@@ -488,21 +518,27 @@ mod tests {
     }
 
     /// A custom map's folder carries its map files under its file id. In the shipped pack the
-    /// game's own maps carry none, and the one map made outside the game carries its finished file
+    /// game's own maps carry none, and each map made outside the game carries its finished file
     /// and states its whole row in the client.
     #[test]
     fn a_folder_carries_the_map_files_its_file_id_names() {
         let pack = shipped();
         let files = pack.map_files();
-        assert_eq!(files.len(), 1, "only the map made outside the game has a file here");
-        assert_eq!((files[0].map_id, files[0].file_id), (10_000, 389_376));
-        assert!(files[0].finished.is_some() && files[0].stripped.is_none());
         let rows = pack.client_rows();
-        assert_eq!(rows.len(), 1);
-        // Every field of the row: 29 numbers, and the name and the description as its own text.
-        assert_eq!((rows[0].map_id, rows[0].fields.len()), (10_000, 29));
-        assert_eq!(rows[0].name.as_deref(), Some("Kryta Test Vale"));
-        assert!(rows[0].description.is_some());
+        let (maps, _) = pack.load_maps().expect("the maps");
+        let mut custom: Vec<_> = maps.iter().map(|map| map.id).filter(|id| *id >= 10_000).collect();
+        let mut with_files: Vec<_> = files.iter().map(|file| file.map_id).collect();
+        let mut with_a_row: Vec<_> = rows.iter().map(|row| row.map_id).collect();
+        custom.sort_unstable();
+        with_files.sort_unstable();
+        with_a_row.sort_unstable();
+        assert_eq!(with_files, custom, "the maps made outside the game, and only they, have a file here");
+        assert_eq!(with_a_row, custom, "and each states its row");
+        assert!(files.iter().all(|file| file.finished.is_some()));
+        // Every field of a row: 29 numbers, and the name and the description as its own text.
+        assert!(rows.iter().all(|row| row.fields.len() == 29 && row.description.is_some()));
+        let vale = rows.iter().find(|row| row.map_id == 10_000).expect("the test map's row");
+        assert_eq!(vale.name.as_deref(), Some("Kryta Test Vale"));
 
         let root = std::env::temp_dir().join("kryta-pack-test-map-files");
         std::fs::remove_dir_all(&root).ok();

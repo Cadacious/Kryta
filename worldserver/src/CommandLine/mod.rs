@@ -128,6 +128,39 @@ mod tests {
         assert!(!execute(&world, "modify health 500").0);
     }
 
+    /// A synonym is typed, kept in the map's folder, and there for a world that starts later.
+    #[test]
+    fn a_map_is_given_another_name_and_loses_it() {
+        let root = std::env::temp_dir().join("kryta-map-synonym-test");
+        std::fs::remove_dir_all(&root).ok();
+        let folder = root.join("maps").join("019");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(
+            folder.join("basic.json"),
+            r#"{"map_id": 19, "name": "Sanctum Cay outpost", "map_type": 0, "map_file_id": 37216}"#,
+        )
+        .unwrap();
+        std::fs::write(folder.join("spawns.json"), r#"{"spawns": [{"idx": 0, "plane": 5, "x": 1.0, "y": 1.0}]}"#).unwrap();
+        let started = || {
+            let log = common::logging::Log::new();
+            let mut world = world();
+            world.load_maps(&game::maps::pack::Pack::load(&root, &log).unwrap(), "a test", &log).unwrap();
+            world
+        };
+
+        let world = started();
+        let added = (true, "'Sanctum Cay' now leads to Sanctum Cay outpost (19).".to_string());
+        assert_eq!(execute(&world, r#"map add synonym 19 "Sanctum Cay""#), added);
+        assert_eq!(execute(&world, "map add synonym 19 sanctum cay").1, "'sanctum cay' already leads to map 19.");
+        assert_eq!(execute(&world, "map add synonym 20 elsewhere"), (false, "No map has the number 20.".into()));
+        assert!(execute(&world, "map add synonym 19").1.starts_with("Syntax: /map add synonym"));
+        let world = started();
+        assert!(execute(&world, "maps").1.contains("/tp 19 Sanctum Cay outpost = Sanctum Cay"));
+        assert!(execute(&world, "map del synonym Sanctum Cay").0);
+        assert!(!execute(&started(), "maps").1.contains(" = "));
+        std::fs::remove_dir_all(&root).ok();
+    }
+
     #[test]
     fn a_line_that_does_not_fit_the_handler_answers_its_help() {
         let world = world();

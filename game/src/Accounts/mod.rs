@@ -69,6 +69,13 @@ const SET_ACTIVE: &str = "UPDATE \"account\" SET \"active\" = $2::text::boolean 
 const DELETE_ACCOUNT: &str =
     "DELETE FROM \"account\" WHERE \"username\" = $1 RETURNING \"id\"::bigint";
 
+/// The account identifier as the table holds it: capitals, the form the servers write the client's own
+/// identifier in ([`crate::characters::uuid_text`]) when they look an account up by it. Typed in small
+/// letters it would be found by no lookup, and the account would lose its level, slots and settings.
+pub fn stored_user_id(user_id: &str) -> String {
+    user_id.trim().to_ascii_uppercase()
+}
+
 /// The account table, through a worker pool.
 pub struct DatabaseAccounts {
     pool: Arc<Mutex<DatabaseWorkerPool>>,
@@ -115,7 +122,7 @@ impl DatabaseAccounts {
             INSERT_ACCOUNT,
             vec![
                 Param::Text(username.to_string()),
-                Param::Text(user_id.to_string()),
+                Param::Text(stored_user_id(user_id)),
                 Param::Text(token.to_string()),
             ],
         )?;
@@ -150,7 +157,7 @@ impl DatabaseAccounts {
             vec![
                 Param::Text(id.to_string()),
                 Param::Text(username.to_string()),
-                Param::Text(user_id.to_string()),
+                Param::Text(stored_user_id(user_id)),
                 Param::Text(token.to_string()),
             ],
         )?;
@@ -350,6 +357,13 @@ mod tests {
     use super::*;
     use common::configuration::{Config, Policy};
     use database::database::{DatabaseKind, read_settings};
+
+    #[test]
+    fn an_identifier_is_stored_as_the_servers_look_it_up() {
+        let typed = " fa520ee2-4419-4eb4-ae49-6e9abe6ef24f ";
+        let bytes = crate::characters::uuid_bytes(typed.trim()).unwrap();
+        assert_eq!(stored_user_id(typed), crate::characters::uuid_text(&bytes));
+    }
 
     #[test]
     fn the_settings_blob_survives_the_hex_round_trip() {

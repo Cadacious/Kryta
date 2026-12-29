@@ -35,6 +35,8 @@ pub struct PeerView {
     pub agent_id: u32,
     /// The character's name, as the client shows it.
     pub name: String,
+    /// The account it belongs to, which a whisper to it is told on.
+    pub account: [u8; 16],
     /// Where the body stands.
     pub standing: Standing,
     /// The nine item ids the body is drawn wearing, by slot.
@@ -99,6 +101,7 @@ mod tests {
             player_id,
             agent_id: player_id,
             name: format!("player {player_id}"),
+            account: [0; 16],
             standing: Standing {
                 position: (1.0, 2.0),
                 plane: 0,

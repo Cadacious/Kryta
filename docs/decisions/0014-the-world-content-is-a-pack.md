@@ -20,6 +20,7 @@ config/World/Vanilla/maps/<campaign>/<area>/<kind>/<map id>/
   basic.json     the map's record: id, kind, blob, name, instance-table value
   spawns.json    where a character may stand on entry
   portals.json   the arches a step crosses, and where an arrival lands
+  synonyms.json  the other names `/tp` takes for the map
 ```
 
 - The tree is ASURA's, copied from `ASURA/config/World/Vanilla/maps/` where the same 265 records, 466
@@ -42,6 +43,12 @@ config/World/Vanilla/maps/<campaign>/<area>/<kind>/<map id>/
 `0009` was made when the tree hosted one outpost and the pack did not exist here. Its own status line
 said the owner may correct it and that a correction replaces the text; this is that correction, taken
 on the owner's instruction that a world's content is configured as files, in ASURA's folder structure.
+
+## A map's synonyms are changed by a command (2026-12-29)
+
+AzerothCore keeps the places `teleport` names in a table, `game_tele`, and `teleport add` and `teleport del` change
+the table and the names in memory. Here a name is part of the setup a server is shared as, so `map add synonym` and
+`map del synonym` change the names in memory and the map's own `synonyms.json`.
 
 ## What this does not decide
 

@@ -219,6 +219,7 @@ mod tests {
             player_id,
             agent_id: player_id,
             name: format!("player {player_id}"),
+            account: [0; 16],
             standing: Standing {
                 position: (1.0, 2.0),
                 plane: 0,

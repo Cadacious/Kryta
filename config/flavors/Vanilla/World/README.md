@@ -23,6 +23,7 @@ Vanilla/
                         <campaign>/<area>/<kind>/<map id>/basic.json    the map's own record
                         <campaign>/<area>/<kind>/<map id>/spawns.json   where a character may stand
                         <campaign>/<area>/<kind>/<map id>/portals.json  arches and arrival points
+                        <...>/<map id>/synonyms.json              other names /tp takes; /map add synonym writes it
                         <...>/<map id>/effect_areas.json          places that put an effect on a player
                         <...>/<map id>/resurrection_points.json   where a dead player returns
                         <...>/<map id>/npc_combat.json            its bodies' armour and return in a fight,

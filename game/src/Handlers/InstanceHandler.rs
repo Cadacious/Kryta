@@ -200,6 +200,7 @@ impl WorldSession {
             player_id: player,
             agent_id: agent,
             name: sheet.name.clone(),
+            account: state.account,
             standing,
             equipped,
             displayed_rank: self.world.titles().initial_display_rank(),

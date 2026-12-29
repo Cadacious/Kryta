@@ -129,7 +129,8 @@ Binding on the design work:
       while energy is spent and refills (`recordings/client/feature/vitals/retail-map-change.jsonl` seq
       888, the skill at 1131). Told to the body's own player only. The live arch test reads the load's three
       frames off the real program (`a_step_through_ascalon_citys_arch_crosses_to_lakeside_county`).
-      **Not yet seen on a client**;
+      Seen on a client (2026-12-29): a maximum, a current value and the regeneration of both. The client
+      can stay one point under a full health of 600;
    6. hard mode as the difficulty of a party and of the copy it plays in (AzerothCore's
       `Group::SetDungeonDifficulty`, instances kept per map and difficulty); the switch waits for a
       retail recording of it.
@@ -139,8 +140,7 @@ Binding on the design work:
    (`scripts/src/Commands/cs_modify.rs`) set a body's numbers through the functions of step 2. An account's level comes from its `account_access`
    row and its permissions from AzerothCore's RBAC tables
    (`docs/decisions/0021-account-security-is-the-database.md`); by the command table's rows all four need
-   level 2, a game master. Seen on a client (owner, 2026-12-03): the commands answer in game; the
-   bars did not move then, before step 5. With step 5 the bars are told; that is not yet seen.
+   level 2, a game master. Seen on a client (2026-12-29): the commands answer in game and the bars move.
 3. **The effects on a body: conditions first** (owner, 2026-12-28: the simulation is to support
    conditions, hexes, enchantments and the other status effects). Everything lasting on a body is one
    thing, an effect: AzerothCore's `Aura`, held in a list by the body (`game/src/Skills/Effects.rs`,
@@ -160,7 +160,9 @@ Binding on the design work:
       it off (`scripts/src/Commands/cs_misc.rs`). A skill that is not a condition is refused;
    5. next: hexes and enchantments that only change health regeneration or speed.
 
-   Proven by tests. **Not yet seen on a client.** An effect does not outlive the map: a body is made new
+   Seen on a client (2026-12-29): the ten icons, the degeneration of the four that have it and its cap at ten
+   pips, Deep Wound's grey end of the bar, Crippled's half speed, the time running out, and `effect remove`.
+   Everything another player sees of them is not yet seen. An effect does not outlive the map: a body is made new
    at each load. Degeneration can bring health to 0, and nothing happens there until death is built.
 4. Then, each on its own: whatever the owner names next. The research for later subjects is already
    gathered and is read, not adopted: `docs/port/29-mechanics-inventory.md`,

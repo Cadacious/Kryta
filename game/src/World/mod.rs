@@ -126,8 +126,12 @@ pub struct World {
     body_rules: crate::globals::object_mgr::BodyRules,
     /// Every skill, read from the world pack's `skills/` (AzerothCore's `sSpellMgr`).
     skills: crate::skills::Catalog,
+    /// The pack's chat rules, `None` until read.
+    chat: Option<crate::chat::rules::ChatRules>,
     /// Where a character may stand on entry, per map (R13).
     spawns: Vec<crate::maps::MapSpawn>,
+    /// The other names of the maps, which `map add synonym` changes while the world runs.
+    synonyms: Mutex<crate::maps::Synonyms>,
     /// Where a portal crossing puts a character, per destination and source map (R21).
     arrivals: Vec<crate::maps::Arrival>,
     /// The numbers this world runs by: a district's allotment, a party's cap, the spawn scatter and the
@@ -261,6 +265,69 @@ impl World {
         &self.body_rules
     }
 
+    /// Read the chat rules from the world pack's `chat.json`: the throttle and the emotes
+    /// (`game/src/Chat/Rules.rs`). A file that does not read stops the world.
+    pub fn load_chat(&mut self, world_pack: impl AsRef<std::path::Path>, log: &Log) -> Result<(), String> {
+        let path = world_pack.as_ref().join(crate::chat::rules::CHAT_FILE);
+        let rules = std::fs::read_to_string(&path)
+            .map_err(|error| error.to_string())
+            .and_then(|text| crate::chat::rules::ChatRules::from_json(&text))
+            .map_err(|error| format!("{}: {error}", path.display()))
+            .inspect_err(|error| log.out(LogLevel::Error, "server.worldserver", error))?;
+        log.out(
+            LogLevel::Info,
+            "server.worldserver",
+            format!(
+                "Loaded the chat rules from {}: {} line(s) in {} ms, {} emote(s).",
+                path.display(),
+                rules.throttle.lines,
+                rules.throttle.window.as_millis(),
+                rules.emotes.len()
+            ),
+        );
+        self.chat = Some(rules);
+        Ok(())
+    }
+
+    /// The chat rules, once read.
+    pub fn chat(&self) -> Option<&crate::chat::rules::ChatRules> {
+        self.chat.as_ref()
+    }
+
+    /// Every running copy somebody is in.
+    fn occupied_copies(&self) -> Vec<Arc<Mutex<crate::districts::RunningCopy>>> {
+        self.districts.lock().map(|districts| districts.occupied()).unwrap_or_default()
+    }
+
+    /// The player in a map with this character name, letter case aside
+    /// (`ObjectAccessor::FindPlayerByName`). One that is between two maps is not found.
+    pub fn find_player_by_name(&self, name: &str) -> Option<crate::districts::PeerView> {
+        self.occupied_copies().into_iter().find_map(|copy| {
+            let copy = copy.lock().ok()?;
+            copy.others(0).into_iter().find(|player| player.name.to_lowercase() == name.to_lowercase())
+        })
+    }
+
+    /// Send a line to every player in a map, as the server (`WorldSessionMgr::SendServerMessage`). The tag
+    /// names no player, as retail's line to a whole district does (`studies/chat/FINDINGS.md:39`). Answers how
+    /// many were sent it.
+    pub fn send_server_message(&self, text: &str) -> usize {
+        use crate::server::packets::chat_packets;
+        let mut frames = Vec::new();
+        for line in text.split('\n') {
+            frames.extend(chat_packets::all_chat_frames(&crate::chat::markup::ready(line)));
+            frames.push(chat_packets::chat_message_server(0, chat_packets::CHANNEL_GLOBAL));
+        }
+        let mut told = 0;
+        for copy in self.occupied_copies() {
+            if let Ok(copy) = copy.lock() {
+                copy.broadcast(0, &frames);
+                told += copy.len();
+            }
+        }
+        told
+    }
+
     /// Read every skill from the world pack's `skills/` folder, and report how many
     /// (`docs/decisions/0019-a-skill-is-a-folder.md`).
     ///
@@ -306,7 +373,9 @@ impl World {
             titles: crate::characters::titles::VanillaTitles::default(),
             body_rules: crate::globals::object_mgr::BodyRules::default(),
             skills: crate::skills::Catalog::default(),
+            chat: None,
             spawns: Vec::new(),
+            synonyms: Mutex::default(),
             arrivals: Vec::new(),
             settings: world_config::WorldConfig::default(),
             districts: Arc::new(Mutex::new(crate::districts::Districts::new())),
@@ -677,6 +746,7 @@ impl World {
         let (records, spawns) = maps.load_maps()?;
         self.maps = records;
         self.spawns = spawns;
+        self.synonyms = Mutex::new(maps.synonyms().clone());
         self.arrivals = maps.arrivals()?;
         // TEMPORARY - a proof of work (`docs/port/34-world-simulation.md`, "A temporary
         // demonstration"): a copy of a map with a population is opened with its agents.
@@ -707,6 +777,11 @@ impl World {
     /// Every spawn point this world holds.
     pub fn spawns(&self) -> &[crate::maps::MapSpawn] {
         &self.spawns
+    }
+
+    /// The other names of the maps.
+    pub fn synonyms(&self) -> std::sync::MutexGuard<'_, crate::maps::Synonyms> {
+        self.synonyms.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// Every arrival point this world holds: where a portal crossing on a map lands (R21).

@@ -15,6 +15,10 @@ use std::fmt::Display;
 
 /// `LANG_SELECT_CHAR_OR_CREATURE` (1).
 pub const LANG_SELECT_CHAR_OR_CREATURE: &str = "You should select a character or a creature.";
+/// `LANG_SYSTEMMESSAGE` (3).
+pub const LANG_SYSTEMMESSAGE: &str = "[SERVER] {}";
+/// `LANG_ANNOUNCE_COLOR` (787), its colours in this client's markup.
+pub const LANG_ANNOUNCE_COLOR: &str = "<c=#FFFF00>[</c><c=#40AF20>Announce by</c> <c=#FF0000>{}</c><c=#FFFF00>]:</c> {}";
 /// `LANG_NO_HELP_CMD` (5).
 pub const LANG_NO_HELP_CMD: &str = "There is no help for that command";
 /// `LANG_CMD_INVALID` (6).

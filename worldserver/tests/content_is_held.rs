@@ -33,6 +33,10 @@ fn no_serving_module_reads_a_file() {
             let text = std::fs::read_to_string(&file).expect("a source file reads");
             for (number, line) in text.lines().enumerate() {
                 let statement = line.trim_start();
+                // A module's own tests are its last part, and no client is connected to them.
+                if line == "#[cfg(test)]" {
+                    break;
+                }
                 if statement.starts_with("//") || statement.starts_with("///") {
                     continue;
                 }
