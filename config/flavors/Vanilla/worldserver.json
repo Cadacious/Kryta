@@ -113,9 +113,6 @@
     },    "TravelExplorable": {
       "value": "0",
       "doc": "What the redirect's is_explorable field (0x01A6) carries: 0 for every travel (the default), 1 for every travel, or auto for the destination's own kind - which is what a live server sends. The default is 0 because that is the value an explorable's load against this server completes at: at 1 it waited 5138 ms from the redirect to the players block against 849 ms at 0 over the same walk (ASURA/crates/asura-world/src/travel.rs:21-42)."
-    },    "MaxAllowedCorrection": {
-      "value": 250,
-      "doc": "How far, in game units, a client may place itself when it cancels a walk (0x8047) and still be believed. A correction farther than this from where the server thought the agent stood is ignored: the agent stops where the server believes it is and nothing goes on the wire, so the client is never ordered backwards. The reference's MAXIMUM_ALLOWED_CORRECTION (GmAgent.c:547-563); the working implementation runs it at 250 (ASURA/config/Server/movement.json)."
     },
     "Appearance": {
       "value": 51380224,
@@ -127,6 +124,13 @@
     "EffectiveConfig": {
       "value": false,
       "doc": "Every setting this program read from this file, with any database password masked, at debug. It needs its logger: Logger.server.loading = 6,Console Server."
+    }
+  },
+
+  "ChatLog": {
+    "Enable": {
+      "value": true,
+      "doc": "Write what players say, the commands they type and what the server answers to the log (AzerothCore's ChatLog.Enable, off there by default). It needs its logger: Logger.chat."
     }
   },
 
@@ -179,6 +183,10 @@
       "value": [2, 5, 0, "Server.log", "w"],
       "doc": "Type 2 is a file: the name, then the mode (a append, w overwrite)."
     },
+    "Chat": {
+      "value": [2, 5, 5, "Chat.log", "a"],
+      "doc": "What players typed and were answered. Flags 5: each line starts with its time and its logger. It is kept across restarts."
+    },
     "Errors": {
       "value": [2, 2, 0, "Errors.log", "w"],
       "doc": "Errors on their own file, so a service manager can watch one of them."
@@ -193,6 +201,14 @@
     "server": {
       "value": [4, "Console Server"],
       "doc": "The program's own lines."
+    },
+    "chat": {
+      "value": [4, "Chat"],
+      "doc": "Chat, when ChatLog.Enable is on: chat.say, chat.party, chat.channel, chat.command (a command as typed) and chat.system (an answer)."
+    },
+    "commands.gm": {
+      "value": [4, "Chat"],
+      "doc": "Every command that ran for an account above a player, with who, where and on which map."
     },
     "sql": {
       "value": [4, "Console Server"],

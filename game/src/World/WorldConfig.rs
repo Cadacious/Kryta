@@ -60,14 +60,6 @@ pub struct WorldConfig {
     /// states the fallback: profession 1 (Warrior) and hair style 3, which is `0x03100000`
     /// (`ASURA/config/World/Vanilla/character_defaults.json`, `appearance`).
     pub appearance: u32,
-    /// How far a client may place itself when it cancels a walk and still be believed, in game units.
-    ///
-    /// OpenTyria's `MAXIMUM_ALLOWED_CORRECTION` (`GmAgent.c:547-563`), through the working
-    /// implementation's own setting (`ASURA/config/Server/movement.json`, `max_allowed_correction`). A
-    /// correction farther than this from where the server thought the agent stood is ignored: the agent
-    /// stops where the server believes it is and nothing goes on the wire, so the client is never
-    /// ordered backwards.
-    pub max_allowed_correction: f32,
     /// What the `is_explorable` field of a redirect carries (`0x01A6`), as
     /// `ASURA/crates/asura-world/src/travel.rs:21-69` decides it.
     ///
@@ -99,6 +91,9 @@ pub struct WorldConfig {
     /// front door copies that connection to the world (`docs/port/02-wire.md`), so the default is that
     /// address.
     pub public_address: String,
+    /// Whether what players type and what they are answered goes to the log (`ChatLog.Enable`,
+    /// `CONFIG_CHATLOG_ENABLED`; `worldserver.conf.dist:616-621`, off by default).
+    pub chat_log: bool,
 }
 
 impl Default for WorldConfig {
@@ -117,11 +112,11 @@ impl Default for WorldConfig {
             mission_button: true,
             agent_speed: 288.0,
             appearance: 0x0310_0000,
-            max_allowed_correction: 250.0,
             travel_explorable: TravelExplorable::Zero,
             point_box_half_extent: 250.0,
             starting_outpost: 148,
             public_address: "127.0.0.1:6112".to_string(),
+            chat_log: false,
         }
     }
 }
@@ -212,8 +207,6 @@ impl WorldConfig {
         // health 400, energy 25, regeneration 0, speed 288, profession 1 with hair style 3.
         settings.agent_speed = number(config, "AgentSpeed", settings.agent_speed)?;
         settings.appearance = small(config, "Appearance", settings.appearance)?;
-        settings.max_allowed_correction =
-            number(config, "MaxAllowedCorrection", settings.max_allowed_correction)?;
         // What a redirect's `is_explorable` carries. `travel.rs:33-69` reads the same three words from
         // `ASURA_TRAVEL_EXPLORABLE`; here it is the program's file (rule 7), with the same default.
         let (travel_explorable, _) = config
@@ -232,6 +225,9 @@ impl WorldConfig {
             .value_string("World.PublicAddress", &settings.public_address)
             .map_err(|error| error.to_string())?;
         settings.public_address = public_address.trim().to_string();
+        (settings.chat_log, _) = config
+            .value_bool("ChatLog.Enable", settings.chat_log)
+            .map_err(|error| error.to_string())?;
 
         notes.push(format!(
             "World: a district holds {} player(s) (R5), a party is capped at {} (R15), a character lands within {:.0} units of its spawn point (R13), an explorable is held {} s for a network disconnect (R37), the compass range is {:.0} (R34), ticking is {} every {} ms, the instance table is swept every {} ms, the mission button is {} (R56).",

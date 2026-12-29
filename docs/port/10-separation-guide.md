@@ -80,8 +80,8 @@ handler needs (`say`, `send`, `characters()`, `bags()`, `item_templates()`, `equ
 **Done (2026-11-14, movement family).** The four movement messages moved the same way:
 `answer_move_to_coord`, `answer_position_update`, `answer_cancel_movement` and `answer_last_position` are
 `impl WorldSession` members in `game/src/Handlers/MovementHandler.rs`, and the dispatch in the session is
-one call each. Their decisions were already the nouns': `Agent::adopt_report` (ASURA's `AgentState`),
-`begin_walk`/`begin_manual_walk`/`advance`/`cancel_movement`/`adopt_correction` in `Agents/`, the route
+one call each. Their decisions were already the nouns':
+`begin_walk`/`begin_manual_walk`/`stop_manual_walk`/`advance`/`cancel_movement` in `Agents/`, the route
 in `pathfind`/`directional`, and the wall in `Maps/Portals.rs`. What stays in the session is what is not a
 message: the map's clock (`step_map`) and the transfer it can start (`cross_portal`), which the guide's
 third and fourth items own. No frame, order or size changed; the end-to-end journey's walk, its doorway

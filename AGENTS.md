@@ -260,6 +260,7 @@ the client is the judge rather than a test.
 
 | need | path |
 |---|---|
+| what someone can do on the server and how: commands, chat, maps, the panel, what has been seen working | the GitHub wiki, `https://github.com/apoguita/Kryta/wiki`; its pages are the repository `Kryta.wiki`, beside this one. A change to something a person uses updates its page |
 | the reference's measured structure, and the port order | `docs/port/01-structure.md` |
 | the wire facts this tree uses, and what it does not know yet | `docs/port/02-wire.md` |
 | what the server reports, and how to switch on its traces | `docs/port/03-tracing.md` |

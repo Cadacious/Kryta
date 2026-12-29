@@ -11,6 +11,8 @@
 
 #[path = "Commands/mod.rs"]
 mod commands;
+#[path = "World/mod.rs"]
+mod world;
 #[path = "AddScripts.rs"]
 mod add_scripts;
 #[path = "AddModulesScripts.rs"]

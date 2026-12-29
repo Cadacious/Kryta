@@ -67,9 +67,44 @@ fn edges(t: Trapezoid) -> [(Vec2f, Vec2f); 4] {
 }
 
 fn contains(t: Trapezoid, p: Vec2f, tolerance: f32) -> bool {
-    edges(t)
-        .into_iter()
-        .all(|(a, b)| cross(sub(b, a), sub(p, a)) <= tolerance * length(sub(b, a)))
+    // A zero-height cell's sides have no length, so its edges alone accept any x on its line: the live
+    // server walks past such a line outside the cell's own span
+    // (`recordings/client/feature/isle/arrive-and-tour.jsonl` seq 5839-5841).
+    let left = t.xtl.min(t.xbl) - tolerance;
+    let right = t.xtr.max(t.xbr) + tolerance;
+    left <= p.x
+        && p.x <= right
+        && edges(t)
+            .into_iter()
+            .all(|(a, b)| cross(sub(b, a), sub(p, a)) <= tolerance * length(sub(b, a)))
+}
+
+/// Whether a walk that reached `contact` goes on into `t`, `probe` being one tolerance further on.
+///
+/// A plane's edge is a zero-height cell, which holds the contact and never the ground beyond it. Asking
+/// it for the probe made the answer a rounding error, and a bridge met head on was a wall; the live
+/// server crosses there (same recording, seq 1445-1448, 1538-1541 and 1653-1655).
+fn enters(t: Trapezoid, contact: Vec2f, probe: Vec2f, tolerance: f32) -> bool {
+    contains(t, if t.yt == t.yb { contact } else { probe }, tolerance)
+}
+
+/// The cell a walk starts in: the one it is known to stand on, or the one its plane has there. A point
+/// on the edge between two cells is in either.
+fn start_cell(context: &PathContext, source: Pos, known: Option<u32>, tolerance: f32) -> Option<u32> {
+    let position = Vec2f {
+        x: source.x,
+        y: source.y,
+    };
+    let holds = |trap: &u32| {
+        context.plane_of(*trap) == source.plane && contains(context.trap(*trap), position, tolerance)
+    };
+    known
+        .filter(holds)
+        .or_else(|| context.find_trapezoid(source).filter(holds))
+        .or_else(|| {
+            let plane = context.data.planes.get(usize::from(source.plane))?;
+            plane.trapezoids.iter().map(|t| t.trap_id).find(holds)
+        })
 }
 
 fn neighbours(context: &PathContext, trap: u32, edge: usize) -> Vec<u32> {
@@ -150,6 +185,11 @@ fn coverage(t: Trapezoid, a: Vec2f, b: Vec2f, tolerance: f32) -> Option<(f32, f3
     Some((low.max(0.0), high.min(1.0)))
 }
 
+/// The cell a point is in, edges included.
+pub fn cell_at(context: &PathContext, at: Pos, settings: DirectionalSettings) -> Option<u32> {
+    start_cell(context, at, None, settings.edge_tolerance)
+}
+
 /// Trace the reported offset through connected cells, emitting plane transitions and wall bends.
 ///
 /// A blocked direction slides along the exposed wall span; it does not navigate around the wall. Work is
@@ -157,6 +197,18 @@ fn coverage(t: Trapezoid, a: Vec2f, b: Vec2f, tolerance: f32) -> Option<(f32, f3
 pub fn walk(
     context: &PathContext,
     source: Pos,
+    offset: (f32, f32),
+    settings: DirectionalSettings,
+) -> Option<Vec<Waypoint>> {
+    walk_from(context, source, None, offset, settings)
+}
+
+/// [`walk`], from a cell already known: a point reached on a plane's edge is in the cell it was
+/// crossed into.
+pub fn walk_from(
+    context: &PathContext,
+    source: Pos,
+    known: Option<u32>,
     offset: (f32, f32),
     settings: DirectionalSettings,
 ) -> Option<Vec<Waypoint>> {
@@ -177,10 +229,7 @@ pub fn walk(
         x: source.x,
         y: source.y,
     };
-    let mut trap = context.find_trapezoid(source)?;
-    if !contains(context.trap(trap), position, tolerance) {
-        return None;
-    }
+    let mut trap = start_cell(context, source, known, tolerance)?;
     let mut points = Vec::new();
     let edge_count = edges(context.trap(trap)).len();
     let work_limit = (context.data.traps_count as usize).saturating_mul(edge_count);
@@ -229,7 +278,7 @@ pub fn walk(
         let next = exits
             .iter()
             .flat_map(|edge| neighbours(context, trap, *edge))
-            .find(|next| *next != trap && contains(context.trap(*next), probe, tolerance));
+            .find(|next| *next != trap && enters(context.trap(*next), position, probe, tolerance));
         if let Some(next) = next {
             let next_plane = context.plane_of(next);
             if next_plane != plane {

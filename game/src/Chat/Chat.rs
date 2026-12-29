@@ -42,6 +42,12 @@ pub trait ChatSession {
     fn has_permission(&self, permission_id: u32) -> bool;
     /// The speaking player's name, for the texts that name them.
     fn player_name(&self) -> String;
+    /// The account the session is for.
+    fn account(&self) -> [u8; 16];
+    /// The folder the server's logs are written to, for a command that writes a file.
+    fn logs_dir(&self) -> std::path::PathBuf;
+    /// The time now, as a file's name holds it.
+    fn timestamp(&self) -> String;
     /// Send one system line to this session's client.
     fn send_sys_line(&mut self, line: &str);
     /// Run `work` on the speaking player's body; `false` when the session has none.
@@ -303,6 +309,15 @@ pub(crate) mod tests {
         }
         fn player_name(&self) -> String {
             "Tester".into()
+        }
+        fn account(&self) -> [u8; 16] {
+            [0; 16]
+        }
+        fn logs_dir(&self) -> std::path::PathBuf {
+            std::env::temp_dir()
+        }
+        fn timestamp(&self) -> String {
+            "now".into()
         }
         fn send_sys_line(&mut self, line: &str) {
             self.lines.push(line.to_string());

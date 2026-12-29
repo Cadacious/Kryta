@@ -43,10 +43,13 @@
 //! `energy-rules.json`). What a body states on itself - armor, weapons, attributes - is added by those
 //! subjects when they arrive. [`Unit::regenerate_all`] is `Player::RegenerateAll` (`Player.cpp:1801`):
 //! the pips summed and capped, applied over the time passed, with natural health regeneration's clock.
+//! What the body's effects do to these numbers is worked out from the list of them, never set by hand
+//! (`Unit::effects`, `Skills/Effects.rs`).
 
 use std::time::Duration;
 
 use crate::globals::object_mgr::BodyRules;
+use crate::skills::effects::{ActiveEffect, ActiveEffects, Refresh};
 
 /// What changed on a body since it was last told: AzerothCore's update mask over the unit fields.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -86,10 +89,11 @@ impl UnitChanges {
 pub struct Unit {
     health: u32,
     max_health: u32,
+    /// Maximum health before what the body's effects take from it.
+    full_max_health: u32,
     energy: i32,
     max_energy: i32,
-    /// Health regeneration from every source but natural regeneration, in pips (none yet: effects are
-    /// a later subject).
+    /// Health regeneration from every source but natural regeneration, in pips: the body's effects.
     health_regeneration: i32,
     /// Energy regeneration in pips: the rules' base, and what a body states on itself later.
     energy_regeneration: i32,
@@ -102,6 +106,8 @@ pub struct Unit {
     /// How long since the body last lost health: natural regeneration's clock (wiki, "has not lost
     /// health for 5 seconds", `docs/evidence/mechanics-inventory/body-values.md` entry 4).
     since_health_lost: Duration,
+    /// The effects on the body (`Unit::m_ownedAuras`; `Skills/Effects.rs`).
+    effects: ActiveEffects,
     changes: UnitChanges,
 }
 
@@ -111,6 +117,7 @@ impl Default for Unit {
         Self {
             health: 1,
             max_health: 1,
+            full_max_health: 1,
             energy: 0,
             max_energy: 0,
             health_regeneration: 0,
@@ -120,6 +127,7 @@ impl Default for Unit {
             health_remainder: 0.0,
             energy_remainder: 0.0,
             since_health_lost: Duration::ZERO,
+            effects: ActiveEffects::default(),
             changes: UnitChanges::default(),
         }
     }
@@ -181,7 +189,6 @@ impl Unit {
         self.set_energy(energy);
         self.energy_regeneration =
             i32::try_from(rules.energy.base_regeneration_pips).unwrap_or(i32::MAX);
-        self.health_regeneration = 0;
         self.health_remainder = 0.0;
         self.energy_remainder = 0.0;
         self.since_health_lost = Duration::ZERO;
@@ -279,7 +286,53 @@ impl Unit {
     ///
     /// `Unit::SetMaxHealth` (`Unit.cpp:12003-12039`) for the floor of 1 and the cut to a lower maximum;
     /// the wiki for current following the maximum (module comment).
+    ///
+    /// The value is the maximum without the body's effects; what they take is taken from it.
     pub fn set_max_health(&mut self, value: u32) {
+        self.full_max_health = value.max(1);
+        self.update_from_effects();
+    }
+
+    /// The effects on the body (`Unit::GetOwnedAuras`).
+    pub fn effects(&self) -> &ActiveEffects {
+        &self.effects
+    }
+
+    /// Renew the effect of the same skill from the same caster, when the body has one.
+    pub fn refresh_effect(&mut self, effect: &ActiveEffect) -> Refresh {
+        let refresh = self.effects.refresh(effect);
+        self.update_from_effects();
+        refresh
+    }
+
+    /// Put an effect on the body, and answer its number (`Unit::_AddAura`).
+    pub fn insert_effect(&mut self, effect: ActiveEffect) -> u32 {
+        let effect_id = self.effects.insert(effect);
+        self.update_from_effects();
+        effect_id
+    }
+
+    /// Take an effect off the body (`Unit::RemoveOwnedAura`).
+    pub fn remove_effect(&mut self, effect_id: u32) -> Option<ActiveEffect> {
+        let effect = self.effects.remove(effect_id);
+        self.update_from_effects();
+        effect
+    }
+
+    /// Run the effects' time, and answer the numbers of those that are over (`Unit::_UpdateSpells`).
+    pub fn update_effects(&mut self, diff: Duration) -> Vec<u32> {
+        self.effects.update(diff)
+    }
+
+    /// Work out again what the effects come to: their pips, and maximum health from its full value
+    /// (AzerothCore's `Unit::UpdateMaxHealth`).
+    fn update_from_effects(&mut self) {
+        self.health_regeneration = -i32::try_from(self.effects.degeneration_pips()).unwrap_or(i32::MAX);
+        let lost = self.effects.maximum_health_lost(self.full_max_health);
+        self.put_max_health(self.full_max_health.saturating_sub(lost));
+    }
+
+    fn put_max_health(&mut self, value: u32) {
         let value = value.max(1);
         let change = i64::from(value) - i64::from(self.max_health);
         if change != 0 {

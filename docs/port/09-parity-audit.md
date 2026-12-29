@@ -108,9 +108,9 @@ ASURA's table marks 36 rows `Handled`; its dispatch also answers `0x80C1`, which
 | `0x8028` | `GAME_CMSG_CANCEL_MOVEMENT` | `agent.rs:1062` | `answer_cancel_movement` | ported |
 | `0x802C` | `GAME_CMSG_DROP_ITEM` (7 bytes) | `item.rs:187`, `handle_drop_item` | `CLIENT_DROP_ITEM`: the stack is taken and nothing is sent | ported |
 | `0x8030` | `GAME_CMSG_EQUIP_ITEM` | `item.rs:314`, `equip_item` | `answer_equip_item` | ported |
-| `0x803D` | `GAME_CMSG_POSITION_UPDATE` (26) | `agent.rs:887`, then `dispatch.rs:44-54` | `answer_position_update`, then `cross_portal` | ported (the doorway its step crosses is judged since round 18) |
+| `0x803D` | `GAME_CMSG_POSITION_UPDATE` (26) | `agent.rs:887`, then `dispatch.rs:44-54` | `answer_position_update`, then `cross_portal` | ported from the live recording where ASURA differs (7d): the report chooses the destination, never the body's position |
 | `0x803E` | `GAME_CMSG_MOVE_TO_COORD` (14) | `agent.rs:710` | `answer_move_to_coord` | ported |
-| `0x8047` | `GAME_CMSG_LAST_POS_BEFORE_MOVE_CANCELED` | `agent.rs:1117`, then `dispatch.rs:60-68` | `answer_last_position`, then `cross_portal` | ported (a taken correction crosses a doorway like a step) |
+| `0x8047` | `GAME_CMSG_LAST_POS_BEFORE_MOVE_CANCELED` | `agent.rs:1117`, then `dispatch.rs:60-68` | `answer_last_position`, then `cross_portal` | ported from the live recording where ASURA differs (7d): the body walks to the point, at any distance |
 | `0x8045` | the character's preferences (262; unnamed in the table, `CharMsgSendOrderStorePrefs` in the client, `research/Eden/docs/re/configuration.md` 7.1) | none: the row only. No research project handles it | `CLIENT_STORE_PREFERENCES` -> `answer_store_preferences` (`game/src/Handlers/CharacterHandler.rs`): the counted blob is kept on `characters.preferences` (`data/sql/base/db_characters/0007-character-preferences.sql`) and nothing is sent back | ported from retail recordings of 2026-11-24: two uploads of 50 bytes differing in one byte, with only world updates after each (`recordings/client/feature/preferences/weapon-sets-toggle-20261124.jsonl` seq 476, 696), and an upload whose bytes the next load returns (`recordings/client/feature/preferences/weapon-sets-travel-20261124.jsonl` seq 466, 1608). |
 | `0x804F` | `GAME_CMSG_UNEQUIP_ITEM` (6) | `item.rs:555`, `handle_unequip_item` | `CLIENT_UNEQUIP_ITEM`: ASURA's answer, a log line and nothing on the wire | ported |
 | `0x8057` | `GAME_CMSG_EQUIP_VISIBILITY` (10): the inventory panel's display mode for the cape, the headgear and the two costume slots, a value and its mask | none: the row only. Rurik implements it (`research/Rurik/toolkit/authsrv/visstatus.py` and `authsrv.py:36904-36951`, `handle_visibility_flags`), as a reconstruction with no retail capture | `CLIENT_EQUIP_VISIBILITY` -> `answer_equip_visibility` (`game/src/Handlers/CharacterHandler.rs`), the rule in `game/src/Characters/Visibility.rs`: the byte is kept on `characters.visibility_flags`, the client is answered `0x00EF` with the same two dwords and `0x006F` for each kind whose shown state on this kind of map changed | ported thin, from Rurik, whose reply the retail server's own confirms in a town (`recordings/client/raw/creation-armor-in-game-setting-unfiltered.jsonl` seq 482-1164, the headgear's four choices). Thin: nothing is told to the other players in the map; the cape's mode is stored and never reaches `0x0048`; no capture shows a choice made in an explorable area. The creation screen's own Show box is not this and reaches no server: a character created with it unticked loads with `FF, FF` and its head in `0x006E` (`recordings/client/raw/creation-armor-head-hidden-unfiltered.jsonl` seq 2383, 2827; the owner saw the head shown on live, `recordings/client/raw/creation-armor-head-hidden-from-login-unfiltered.jsonl`) |
@@ -158,7 +158,7 @@ ASURA's table marks 36 rows `Handled`; its dispatch also answers `0x80C1`, which
 | `0x001A` | PvP item add | `pvp_item_stream_add` | same | ported |
 | `0x001B` | PvP item stream end | `pvp_item_stream_end` | same | ported |
 | `0x001D` | PvP skills | `pvp_update_unlocked_skills` | same | ported |
-| `0x001E` | simulation tick | `world_simulation_tick(delta_ms)` | same | ported (ours until 2026-11-12: a counter) |
+| `0x001E` | simulation tick | `world_simulation_tick(delta_ms)` | same | ported; sent before every movement order and cut where the body reaches a point, as retail's is (7d) |
 | `0x001F` | load time | `world_update_load_time` | same | ported |
 | `0x0020` | create agent (99) | `world_create_agent`, `CreateAgent` | same | ported |
 | `0x0021` | remove agent | `world_remove_agent` | `agent_packets::world_remove_agent`, six bytes (OpenTyria `msgdefs.c:5418`; Rurik `schema/overrides.json` GAME_SMSG.33, read from the client) | ported; ASURA's eight bytes were the struct layer and crashed the client at `Array.h(587)` (corrected 2026-12-03, `docs/evidence/isle-of-the-nameless/crash-2026-12-03.md`) |
@@ -166,7 +166,7 @@ ASURA's table marks 36 rows `Handled`; its dispatch also answers `0x80C1`, which
 | `0x0025` | agent update direction (15) | `agent_update_direction` / `_live` | `agent_packets::agent_update_direction`, both forms | ported |
 | `0x0028` | agent stop moving | `agent_stop_moving` | `agent_packets::agent_stop_moving` | ported |
 | `0x0029` | agent move to point (18) | `agent_move_to_point` / `_live` | `agent_packets::agent_move_to_point`, both forms | ported |
-| `0x002B` | agent update speed (11) | `agent_update_speed` / `_live` | `agent_packets::agent_update_speed`, both forms | ported |
+| `0x002B` | agent update speed (11) | `agent_update_speed` / `_live` | `agent_packets::agent_update_speed`, both forms | ported thin: retail also sends small corrections of the factor (0.33, 0.96-0.99) while a key is held; when is not known, and they are not sent |
 | `0x002C` | agent update position (16) | `agent_update_position` | `agent_packets::agent_update_position` | ported |
 | `0x0030` | character update info (94) | `character_update_info(name)` | `character_packets::character_update_info("")` | ported |
 | `0x0037` | attribute points | `agent_update_attribute_points` | same | ported |
@@ -198,6 +198,10 @@ ASURA's table marks 36 rows `Handled`; its dispatch also answers `0x80C1`, which
 | `0x00E9` | the progress record (62) | `character_update_factions` | same | ported |
 | `0x00EA`-`0x00ED` | the four faction caps | `faction_max` | same | ported |
 | `0x00EF` | visibility flags | `char_visibility_flags`, always `FFFFFFFF, FFFFFFFF` | the character's display-mode byte under the mask `FF` at a load, and the echo of a `0x8057` | ported. The retail load is `FF, FF` (`recordings/client/raw/creation-armor-head-hidden-unfiltered.jsonl` seq 2383), not ASURA's `FFFFFFFF, FFFFFFFF`; a stored byte goes out in the same shape, as Rurik's `load_message` |
+| `0x0027` | an agent's running speed (10) | none: the row only | `agent_packets::agent_update_speed_base`, when an effect slows a body and when it ends | ported thin, from the recordings ("The effects on a body", 5) |
+| `0x0042` | an effect put on the player (20) | none: the row only | `agent_packets::effect_applied` | ported thin, from the recordings ("The effects on a body", 5) |
+| `0x0043` | an effect renewed (18) | none: the row only | `agent_packets::effect_renewed` | the same |
+| `0x0044` | an effect over (10) | none: the row only | `agent_packets::effect_removed` | the same |
 | `0x00F0` | initial effects | `agent_initial_effects` | same | ported |
 | `0x00F2` | instance loaded | `instance_loaded` | same | ported |
 | `0x00F3` | title rank data (34) | none: the row only (`packets.rs:771`) | `title_packets::rank_data`, out of `Titles.rs:371` during the load | ported thin, from the retail and Preforged recordings (section 5, the title block) |
@@ -235,8 +239,8 @@ ASURA's table marks 36 rows `Handled`; its dispatch also answers `0x80C1`, which
 | `0x01D3` | party create | `party_create` | same | ported |
 | `0x01D4` | party member stream end | `party_member_stream_end` | same | ported |
 
-**Score: 79 of ASURA's ported or ported thin, 0 missing; 7 more ported thin from recordings
-(`0x006F`, `0x00B5`, `0x00F3`, `0x00F4`, `0x00F6`, `0x014B`, `0x015B`).**
+**Score: 79 of ASURA's ported or ported thin, 0 missing; 11 more ported thin from recordings
+(`0x0027`, `0x0042`, `0x0043`, `0x0044`, `0x006F`, `0x00B5`, `0x00F3`, `0x00F4`, `0x00F6`, `0x014B`, `0x015B`).**
 
 ### 4.3 Builders ASURA has that no message above covers
 
@@ -267,6 +271,35 @@ sniffer's; this tree has both forms of each movement builder (`agent_packets`, 4
 | the exploration grid | `0x008B` then `0x008A`, 0.58-0.73 s into the load, once per instance (`cartography.rs`, `map.rs:22-48`) | the same two, right after the instance's record, with every band empty (`maps::cartography::init_frames`) | ported |
 | the instance table | `0x01A0` batches of fifteen pairs, in the same phase (`instance_table.rs`, `map.rs:49-58`) | the same batches, from every map record with a value (`maps::instance_table::table_for`) | ported |
 
+### The effects on a body
+
+ASURA has none of this. The source is the recordings: the ten students of the Isle
+(`recordings/client/feature/isle/students.jsonl`; the batches one by one in
+`docs/evidence/recordings-2026-12-02/isle-conditions-torches-death.md`), and 28 live recordings of the
+server's side under `research/preforged/bin/`, which hold 3,656 conditions put on. Sent by
+`Agent::add_effect`, `remove_effect` and `update_effects` (`game/src/Agents/mod.rs`) from the list in
+`game/src/Skills/Effects.rs`.
+
+| what happens | what is sent, in order |
+|---|---|
+| a condition is put on | `0x0042`; `0x009F` [6, agent, mark]; `0x00F1` if the status word changed; then what it changes: `0x0027` (Crippled), `0x009F` 42 (Deep Wound), `0x00A2` 44 (a new health rate) |
+| the same one, while it is on, from another caster | `0x0042` alone |
+| the same one again from the same caster | `0x0043` alone |
+| a condition ends | `0x0044`; `0x009F` [7, agent, mark]; `0x00F1` if the word changed; then what it changed, put back |
+| one of two of the same ends | `0x0044` alone |
+
+- Crippled and Deep Wound have no mark. Weakness and Cracked Armor share one, which goes on with the
+  first and off with the last.
+- A new maximum health is told by 42, with 44 when there is a rate, and without 34: no 34 came within 3
+  seconds of 312 Deep Wounds put on or taken off. The client moves current health by the difference.
+- Everyone else in the copy is sent the marks, the status word and the speed, not `0x0042`-`0x0044`.
+
+**Ported thin.** The ten conditions only. Weakness sends no `0x003B` (attributes), because this tree has no
+attributes to lower. Hexes, enchantments, weapon spells and stances, their marks and their status bits
+are not sent, nor the maintained enchantments' `0x003F`-`0x0041`. A player who enters while another has a
+condition is not told of it until it changes. Others are not sent a body's 42 and 44. Retail numbers its
+effects across the instance; here they are the body's own, the smallest number free.
+
 ## 6. What the protocol audit says, in numbers
 
 | | count |
@@ -279,8 +312,8 @@ sniffer's; this tree has both forms of each movement builder (`agent_packets`, 4
 | messages ASURA emits (server -> client) | 87 |
 | ... this tree emits | **87** (8 auth, 79 game), one of them ported thin (`0x018B`) |
 | ... this tree does not emit | **0** |
-| messages this tree emits that ASURA does not have | 8: the district-count answer on the auth connection, and `0x006F`, `0x00B5`, `0x00F3`, `0x00F4`, `0x00F6`, `0x014B`, `0x015B` (from recordings) |
-| sequences | **13**: the 11 of ASURA's ported, none ported thin and none missing; the title block, ported thin from recordings; and the custom title text, which has no source |
+| messages this tree emits that ASURA does not have | 12: the district-count answer on the auth connection, and `0x0027`, `0x0042`, `0x0043`, `0x0044`, `0x006F`, `0x00B5`, `0x00F3`, `0x00F4`, `0x00F6`, `0x014B`, `0x015B` (from recordings) |
+| sequences | **14**: the 11 of ASURA's ported, none ported thin and none missing; the title block and the effects on a body, ported thin from recordings; and the custom title text, which has no source |
 | the packet table | identical, 782 rows (682 game + 100 auth) |
 | `ASURA/crates/asura-world/src` | 35 files | all 35 have a verdict in 9: 28 ported (code or data), 4 this tree's arrangement, 3 ASURA's own harness |
 
@@ -529,6 +562,36 @@ Not recorded, and needed before the port is whole: the cinematic played to its e
 Terminate, when it comes and what follows it - Eden saw 70.000 s for another script), and the other
 campaigns' scripts and points.
 
+## 7d. The walk of the player's own body: retail's rule, where ASURA's differs
+
+The client keeps two copies of its own character: the one it draws, and one that moves only by the
+server's orders (`0x0029`) and ticks (`0x001E`). When the two part, it pulls the drawn one onto the other.
+ASURA set its own copy to every position the client reported (`agent.rs:339`, `:390`), so the server's copy
+ran ahead of the client's second one, and announced a bridge's plane before that copy had reached the bridge.
+On 2026-12-28 this put a player in the air under plane 17 of the Isle of the Nameless and locked them: no
+walk starts from a point with no ground.
+
+Retail's rule, read from `recordings/client/feature/isle/arrive-and-tour.jsonl` (map 280, agent 25; 525
+reports made on the plane of the server's copy, 40 plane edges), and what this tree does:
+
+| retail | evidence | this tree |
+|---|---|---|
+| The server's copy moves by its own orders and ticks only. | Moving it that way meets the announced edge within 0.3 units at 39 of 40; the other is the map load. It is 22-183 units behind the client. | `Agent::advance`; nothing else moves the body on a map with a graph |
+| A report is answered with the first point of its heading, **from the reported position**. | 510 of 525 within a unit | `PathGraphs::walk_report` |
+| While the copy is on another plane than the report, it is ordered to the plane's edge first. | seq 2347-2349, 2622-2624, 2905-2907, 3259-3264, 4282-4284, 5110-5115 | `reach` in `Terrain/Pathfind.rs` |
+| At the end of its points with the key held, the whole heading again from there. | seq 1463, 1590, 1759, 1866 | `Agent::advance` |
+| A tick is told before every order, and is cut at the moment the copy reaches a point. | seq 1538-1541, 2059-2061 | `WorldSession::run_clock`, `Agent::advance` |
+| A stop is type 9 and an order to the stopping point, at any distance. | 47 of 51 stops of the movement, isle, ground and throttle recordings | `Agent::stop_manual_walk` |
+| A plane's edge is crossed when it is met head on, and only within its own width. | seq 1448, 1541, 1655; 5841 | `Directional.rs`, `enters` and `contains` |
+
+Proven by `retail_s_tour_keeps_the_client_s_copy_and_this_one_together` and
+`a_report_from_a_bridge_takes_the_body_over_its_edge` (`game/src/Server/WorldSession.rs`). **Not yet seen on
+a client.**
+
+Thin: the corrections of the speed factor retail sends while a key is held; 15 of the 525 first points; and,
+of the points at which a held heading goes on, 26 of 48 (seq 1756-7300) differ from retail's, most by a few
+units.
+
 ## 8. The order this audit imposes
 
 1. **(done)** The map's path graph: `map_data.rs` (the blob's own parse), `graph_dump.rs`,
@@ -565,7 +628,7 @@ because the reference's structure is this tree's authority for how a thing is ar
 |---|---|---|---|
 | `default_equipment.rs` | 2,960 | `config/flavors/Vanilla/World/creation/equipment.json` | ported as data: 32 sets, 179 `ItemSpec`s, values checked against the file (map 0 / profession 1's first two items match field for field) |
 | `pathfind.rs` | 1,794 | `game/Terrain/Pathfind.rs` | ported, and wired: a walk is answered from the map's own graph |
-| `agent.rs` | 1,516 | `game/Agents/mod.rs`, the four handlers in `game/Handlers/MovementHandler.rs` | ported: `AgentState`, `Motion`, `Standing`, `densify`, the cadence, the tolerance and every handler |
+| `agent.rs` | 1,516 | `game/Agents/mod.rs`, the four handlers in `game/Handlers/MovementHandler.rs` | ported: `AgentState`, `Motion`, `Standing`, `densify`, the cadence and every handler; its adoption of reported positions is replaced by retail's rule (7d) |
 | `map_data.rs` | 1,196 | `game/Terrain/MapData.rs` | ported whole, importer included; three of ASURA's six tests (1025, 1045, 1146) are not (7b) |
 | `lib.rs` | 1,164 | `game/World/`, `game/Agents/`, the tick | this tree's arrangement: `GameError` is an error string here, `mark_redirect`/`stamp_ms` are the redirect's own log line |
 | `pvp_items.rs` | 1,567 | `game/DataStores/PvpItems.rs` | ported as data: the same 387 `(id, params)` rows, streamed in the load |
@@ -581,7 +644,7 @@ because the reference's structure is this tree's authority for how a thing is ar
 | `gwdat.rs` | 431 | `game/Pack/Gwdat.rs` | ported whole |
 | `fa_compress.rs` | 402 | `game/Pack/FaCompress.rs` | ported whole |
 | `chat.rs` | 354 | `game/Chat/`, `config/flavors/Vanilla/Server/commands.json`, and `answer_chat_message` + `answer_line` in `game/Handlers/ChatHandler.rs` | ported: the channel rule, `alias_key`; the commands are AzerothCore's command tree, GWPS's `tp`, `teleport`, `maps` and `stuck` kept as command scripts (`cs_tele`, `cs_misc`) with GWPS's behaviour, and `commands.json` is AzerothCore's `command` table (`0011`); `/maps` uses a shared map-list function. Two answers differ from GWPS, both server-composed text on `0x005D`/`0x005E` with no frame change: a line no command matches answers AzerothCore's "Command '...' does not exist" (`LANG_CMD_INVALID`) where GWPS answered "Unknown command", and `/tp` with no name answers its help. The three text frames are **not** ASURA's - they are the measured ones (`0012-chat-text-is-sent.md`) |
-| `pathfind/directional.rs` | 320 | `game/Terrain/Pathfind/Directional.rs` | ported whole, its PROVISIONAL caveat kept |
+| `pathfind/directional.rs` | 320 | `game/Terrain/Pathfind/Directional.rs` | ported whole, its PROVISIONAL caveat kept; its handling of a plane's edge corrected from the live recording (7d) |
 | `replay.rs` | 302 | nothing | ASURA's own capture-replay harness; this tree's equivalent is `recordings/` and the `--ignored` end-to-end tests |
 | `map_spawns.rs` | 264 | each map's `spawns.json` in the world pack (`config/flavors/Vanilla/World/maps/`, `docs/decisions/0014-the-world-content-is-a-pack.md`) | ported as data (467 points, with the facing each states) |
 | `instance_table.rs` | 223 | `game/Maps/InstanceTable.rs` | ported; the content is every map record (`basic.json`) with an `instance_value` |

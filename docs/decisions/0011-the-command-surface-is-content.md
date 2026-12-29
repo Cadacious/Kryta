@@ -30,7 +30,7 @@ Commands are AzerothCore's `ChatCommands` system (`src/server/game/Chat/ChatComm
   for a required value of 200 or more, an RBAC permission (`ChatCommand.cpp:505-524`). An account's level
   is its `account_access` row for the world (none is `SEC_PLAYER`) and its permissions are AzerothCore's
   RBAC (`docs/decisions/0021-account-security-is-the-database.md`); by the command table's rows
-  `modify health`, `modify health max`, `modify energy` and `modify energy max` need level 2, a game master. The console sees `Console::Yes` commands
+  `effect`, `effect remove`, `modify health`, `modify health max`, `modify energy` and `modify energy max` need level 2, a game master. The console sees `Console::Yes` commands
   only, whatever their level.
 
 ## What this tree does differently, and why
@@ -51,6 +51,18 @@ Commands are AzerothCore's `ChatCommands` system (`src/server/game/Chat/ChatComm
   `/modify energy` and `/modify energy max` do the same for energy, where AzerothCore's `modify hp` and
   `modify energy` each set both to one value (`scripts/src/Commands/cs_modify.rs`). The commands are one
   cohesive set: a number that can be set has both commands.
+- AzerothCore's `aura` and `unaura` are `effect` and `effect remove` here (owner, 2026-12-28): Guild Wars
+  has no auras, it has effects. The behaviour and the permissions are AzerothCore's.
+- `debug` is AzerothCore's table; `debug walk` under it (`start`, `mark`, `stop`) is this tree's own (owner,
+  2026-12-28), at `RBAC_PERM_COMMAND_DEBUG` in the script and level 2 in the flavor's table.
+- With the chat log on, a command is logged as it was typed, whoever typed it and whether or not it is taken,
+  and so is every answer (`chat.command`, `chat.system`). AzerothCore logs only the commands that ran for an
+  account above a player (`LogCommandUsage`), which is here too, on `commands.gm`: a refused command left no
+  trace (owner, 2026-12-28).
+- **Chat is the console** (owner, 2026-12-28). For an account above a player, the line typed is shown back as
+  `> /tp ascalon` and every line is answered: a command that says nothing itself answers `Done.`. A player's
+  chat shows no typed command, as retail's shows none (`recordings/client/feature/chat/commands-and-emote.jsonl`
+  seq 326-327). `/tp` says where it goes, and each of its refusals is said in chat, where GWPS only logs them.
 - GWPS's commands (`tp`, `teleport`, `maps`, `stuck`) keep GWPS's behaviour inside command scripts
   (`cs_tele`, `cs_misc`), at level 0.
 

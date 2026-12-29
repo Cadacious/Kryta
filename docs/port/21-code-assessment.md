@@ -286,8 +286,6 @@ Found while doing it and not changed, because each is code or text the program p
 
 - `CharacterSheet::missing` gives the fallback character campaign 0, which is PvP; its test calls it
   Prophecies.
-- `World.MaxAllowedCorrection` defaults to 250 and cites OpenTyria's constant, which is 100 in the
-  copy under `research/OpenTyria`.
 - Log and page text that is wrong: "the first administrator" (`authserver/src/main.rs`), "until the
   map_arch table is readable" (`worldserver/src/main.rs`), "needs 16" where the check is 14
   (`MovementHandler.rs`), the `/stuck` help text, and six strings in the panel.

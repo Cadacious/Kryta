@@ -158,13 +158,12 @@ impl WorldSession {
         sheet: &CharacterSheet,
         destination: &crate::world::MapEntry,
         landing: Option<(f32, f32)>,
-    ) {
+    ) -> bool {
         // A travel already in flight owns this connection: the client is about to reconnect, and a
         // second redirect would send it two.
         if state.moved {
-            return;
+            return false;
         }
-        state.moved = true;
 
         // The address the client will dial. The working implementation publishes one
         // (`--public`, `ASURA/crates/asura-world/src/main.rs:73`); this world states it in its own file,
@@ -177,7 +176,7 @@ impl WorldSession {
                     self.world.settings().public_address
                 ),
             );
-            return;
+            return false;
         };
 
         // A number drawn per travel, so the world can tell one client's connection from another's: the
@@ -249,8 +248,11 @@ impl WorldSession {
                     destination.id
                 ),
             );
-            return;
+            return false;
         }
+        // Only now: a refused travel leaves the character walking where it is
+        // (`ASURA/crates/asura-world/src/travel.rs:404-433`, `:523`).
+        state.moved = true;
 
         // The arriving position is the destination's to decide, and it is written before the redirect so
         // the connection the client is about to open reads it (`ASURA/crates/asura-world/src/travel.rs:446-468`).
@@ -295,6 +297,7 @@ impl WorldSession {
                 port
             ),
         );
+        true
     }
 
     /// `GAME_CMSG_TRAVEL_INIT` (`0x80C1`, ten bytes): the client touched a travel object - a portal, a
@@ -373,12 +376,10 @@ impl WorldSession {
                 if !target.hosted {
                     // `GmCommands.c:180-190`: GWPS refuses a target with no `GmMapConfig` rather
                     // than letting its map load fall back to Kamadan.
-                    self.say(
-                        LogLevel::Debug,
-                        format!(
-                            "Gameplay connection from {peer}: That map has no config; the server would fall back, so the teleport is refused ({}).",
-                            target.label
-                        ),
+                    self.answer_line(
+                        state,
+                        peer,
+                        &format!("{} is not on this server.", target.label),
                     );
                     return;
                 }
@@ -403,12 +404,7 @@ impl WorldSession {
         else {
             // The map is named; this world hosts no row for it. GWPS pre-spawns one
             // server per map, so its answer would be a transfer; this one can only say so.
-            self.say(
-                LogLevel::Debug,
-                format!(
-                    "Gameplay connection from {peer}: {label} ({map_id}) is not hosted by this world; the teleport is refused."
-                ),
-            );
+            self.answer_line(state, peer, &format!("{label} ({map_id}) is not on this server."));
             return;
         };
         if map_id == state.map_id() {
@@ -420,6 +416,10 @@ impl WorldSession {
             self.answer_line(state, peer, "You are already here.");
             return;
         }
-        self.begin_transfer(state, peer, sheet, &destination, None);
+        // Said before the redirect, which is the last thing this connection is sent.
+        self.answer_line(state, peer, &format!("Travelling to {label}."));
+        if !self.begin_transfer(state, peer, sheet, &destination, None) {
+            self.answer_line(state, peer, "The travel failed. The server's log says why.");
+        }
     }
 }

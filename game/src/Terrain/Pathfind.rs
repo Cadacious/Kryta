@@ -817,10 +817,13 @@ impl PathContext {
         // 10,000 is the ingame constant.
         const MAX_COST: f32 = 10_000.0;
 
-        let Some(src_trap) = self.find_trapezoid(src) else {
+        // A point on a cell's edge is where every walk over a plane's edge stops for an instant, and the
+        // plane's splits alone can answer nothing there.
+        let settings = directional::DirectionalSettings::default();
+        let Some(src_trap) = directional::cell_at(self, src, settings).or_else(|| self.find_trapezoid(src)) else {
             return false;
         };
-        let Some(dst_trap) = self.find_trapezoid(dst) else {
+        let Some(dst_trap) = directional::cell_at(self, dst, settings).or_else(|| self.find_trapezoid(dst)) else {
             return false;
         };
 
@@ -1346,6 +1349,37 @@ impl BuildHelper<'_> {
 
 use crate::world::MapEntry;
 
+/// The points a body walks to `target`: the target alone on its own plane, and otherwise the plane's
+/// edge first, where the straight line to the target crosses it.
+///
+/// Retail's order while its copy is still behind the edge the client has crossed
+/// (`recordings/client/feature/isle/arrive-and-tour.jsonl` seq 2344-2349: the copy on plane 0 at
+/// (-9862.3, 1829.5) goes to (-9826.0, 1816.2) on plane 27, then to the report's own point). Where the
+/// line is blocked, the finder's route.
+fn reach(
+    finder: &mut PathContext,
+    body: Pos,
+    cell: Option<u32>,
+    target: Waypoint,
+    settings: directional::DirectionalSettings,
+) -> Option<Vec<Waypoint>> {
+    if body.plane == target.pos.plane || cell == Some(target.trap_id) {
+        return Some(vec![target]);
+    }
+    let line = (target.pos.x - body.x, target.pos.y - body.y);
+    if let Some(mut points) = directional::walk_from(finder, body, cell, line, settings)
+        && let Some(end) = points.pop()
+        && end.pos.plane == target.pos.plane
+        && (end.pos.x - target.pos.x).hypot(end.pos.y - target.pos.y)
+            <= settings.distance_slack + settings.edge_tolerance
+    {
+        points.push(target);
+        return Some(points);
+    }
+    let mut points = Vec::new();
+    finder.path_finding(body, target.pos, &mut points).then_some(points)
+}
+
 /// The graphs a world serves: one per `Gw.dat` blob id, and one finder per map.
 pub struct PathGraphs(std::sync::Arc<PathGraphsInner>);
 
@@ -1530,17 +1564,74 @@ impl PathGraphs {
     /// Follow manual input through adjacent walkable cells, rather than finding a route.
     ///
     /// `ASURA/crates/asura-world/src/pathfind/directional.rs`, `walk`, whose own header marks it
-    /// **PROVISIONAL / NOT ACCEPTED** - the caveat travels with the port.
+    /// **PROVISIONAL / NOT ACCEPTED**; what a live recording corrected in it is said there. `cell` is
+    /// the cell `from` is known to be in, when it is.
     pub fn walk_direction(
         &self,
         map_id: i32,
         from: Pos,
+        cell: Option<u32>,
         offset: (f32, f32),
-        settings: crate::terrain::pathfind::directional::DirectionalSettings,
+        settings: directional::DirectionalSettings,
     ) -> Walk {
-        match self.with_finder(map_id, |finder| {
-            crate::terrain::pathfind::directional::walk(finder, from, offset, settings)
-        }) {
+        self.answer(map_id, |finder| directional::walk_from(finder, from, cell, offset, settings))
+    }
+
+    /// What a position report orders the body to: `body` is where the server's copy stands, `report`
+    /// where the client says it is, and `offset` the heading it walks in.
+    ///
+    /// The point is the first one of the heading **from the report**, and the body walks to it from
+    /// where it stands. Retail's own answer to 510 of the 525 reports of
+    /// `recordings/client/feature/isle/arrive-and-tour.jsonl` made on the body's plane, to within a unit.
+    pub fn walk_report(
+        &self,
+        map_id: i32,
+        body: Pos,
+        cell: Option<u32>,
+        report: Pos,
+        offset: (f32, f32),
+        settings: directional::DirectionalSettings,
+    ) -> Walk {
+        self.answer(map_id, |finder| {
+            let points = directional::walk(finder, report, offset, settings)?;
+            // A heading blocked where the client stands ends there.
+            let target = points.first().copied().unwrap_or(Waypoint {
+                pos: report,
+                trap_id: directional::cell_at(finder, report, settings).unwrap_or_default(),
+            });
+            reach(finder, body, cell, target, settings)
+        })
+    }
+
+    /// The way of a body to a point the client stopped at.
+    pub fn walk_to_stop(
+        &self,
+        map_id: i32,
+        body: Pos,
+        cell: Option<u32>,
+        stop: Pos,
+        settings: directional::DirectionalSettings,
+    ) -> Walk {
+        self.answer(map_id, |finder| {
+            let trap_id = directional::cell_at(finder, stop, settings)?;
+            reach(finder, body, cell, Waypoint { pos: stop, trap_id }, settings)
+        })
+    }
+
+    /// Whether a point is on its plane's ground. A map with no graph has nothing to say no with.
+    pub fn is_ground(&self, map_id: i32, at: Pos) -> bool {
+        self.with_finder(map_id, |finder| {
+            directional::cell_at(finder, at, directional::DirectionalSettings::default()).is_some()
+        })
+        .unwrap_or(true)
+    }
+
+    fn answer(
+        &self,
+        map_id: i32,
+        walk: impl FnOnce(&mut PathContext) -> Option<Vec<Waypoint>>,
+    ) -> Walk {
+        match self.with_finder(map_id, walk) {
             Some(Some(points)) => Walk::Found(points),
             Some(None) => Walk::NoPath,
             None => Walk::NoGraph,
@@ -1901,7 +1992,7 @@ mod tests {
         }]);
         let settings = crate::terrain::pathfind::directional::DirectionalSettings::default();
         // Up from the lower trapezoid: the walk follows the direction across the edge above it.
-        let walked = graphs.walk_direction(148, pos(5.0, 2.0), (0.0, 1.0), settings);
+        let walked = graphs.walk_direction(148, pos(5.0, 2.0), None, (0.0, 1.0), settings);
         let Walk::Found(points) = walked else {
             panic!("an upward offset walks: {walked:?}");
         };
@@ -1910,7 +2001,7 @@ mod tests {
         assert!(last.pos.y > 2.0, "it moved up: {:?}", last.pos);
         // A map with no graph has nothing to say, whatever the direction.
         assert!(matches!(
-            graphs.walk_direction(146, pos(5.0, 2.0), (0.0, 1.0), settings),
+            graphs.walk_direction(146, pos(5.0, 2.0), None, (0.0, 1.0), settings),
             Walk::NoGraph
         ));
         let _ = std::fs::remove_file(&path);

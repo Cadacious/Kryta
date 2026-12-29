@@ -7,6 +7,41 @@
       "help": "Syntax: /commands\r\n\r\nDisplay a list of available commands for your account level."
     },
     {
+      "name": "debug",
+      "security": 2,
+      "help": "Syntax: /debug $subcommand\nType /debug to see the list of possible subcommands or /help debug $subcommand to see info on subcommands"
+    },
+    {
+      "name": "debug walk",
+      "security": 2,
+      "help": "Syntax: /debug walk $subcommand\r\n\r\nRecord your own walk to a file in the server's log folder: start, mark, stop."
+    },
+    {
+      "name": "debug walk mark",
+      "security": 2,
+      "help": "Syntax: /debug walk mark $text\r\n\r\nWrite $text into the running recording, at the moment and place you are at."
+    },
+    {
+      "name": "debug walk start",
+      "security": 2,
+      "help": "Syntax: /debug walk start\r\n\r\nStart recording your walk: what your client sends, what the server answers and why, and where the server has you. It goes on through map changes until /debug walk stop."
+    },
+    {
+      "name": "debug walk stop",
+      "security": 2,
+      "help": "Syntax: /debug walk stop\r\n\r\nEnd the recording, and say what it counted and which file it is in."
+    },
+    {
+      "name": "effect",
+      "security": 2,
+      "help": "Syntax: /effect #skillid\r\n\r\nAdd the effect of skill #skillid to the selected player. If no player is selected, to yourself.\r\nConditions: 478 Bleeding, 479 Blind, 480 Burning, 481 Crippled, 482 Deep Wound, 483 Disease, 484 Poison, 485 Dazed, 486 Weakness, 2077 Cracked Armor."
+    },
+    {
+      "name": "effect remove",
+      "security": 2,
+      "help": "Syntax: /effect remove #skillid\r\n\r\nRemove the effect of skill #skillid from the selected player. If no player is selected, from yourself. /effect remove all removes every effect."
+    },
+    {
       "name": "help",
       "security": 0,
       "help": "Syntax: /help [$command]\r\n\r\nDisplay usage instructions for the given $command. If no $command provided show list available commands."

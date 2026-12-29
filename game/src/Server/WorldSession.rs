@@ -32,8 +32,8 @@ use crate::handlers::character::Creation;
 use crate::world::World;
 
 /// What one step of the map's clock produced: the segment the agent walked across a doorway, if it
-/// crossed one, and the waypoint frames the tick carries.
-type StepOutcome = (Option<((f32, f32), (f32, f32))>, Option<Vec<u8>>);
+/// crossed one, the tick's own frames, and the orders in them, which the others in the copy are told.
+type StepOutcome = (Option<((f32, f32), (f32, f32))>, Vec<Vec<u8>>, Vec<Vec<u8>>);
 
 /// The agent id a character-creation connection's player is drawn as.
 ///
@@ -1104,6 +1104,21 @@ impl WorldSession {
         if self.queues.is_kicked() {
             return;
         }
+        let Some(clock) = live.clock.as_mut() else {
+            return;
+        };
+        if std::time::Instant::now() < clock.next_tick {
+            return;
+        }
+        clock.next_tick += clock.period;
+        self.run_clock(live);
+    }
+
+    /// Bring the map's clock to now: on its period, and before a movement message is answered, so an
+    /// order starts from where both copies of the body are. Retail tells the time before every order
+    /// (`recordings/client/feature/isle/arrive-and-tour.jsonl` seq 1538-1541), and so does GWPS
+    /// (`GmAgent.c`, `GameSrv_UpdateAgentDestination`).
+    fn run_clock(&self, live: &mut Live) {
         let Live {
             peer,
             state,
@@ -1114,11 +1129,6 @@ impl WorldSession {
         let Some(clock) = clock.as_mut() else {
             return;
         };
-        let now = std::time::Instant::now();
-        if now < clock.next_tick {
-            return;
-        }
-        clock.next_tick += clock.period;
         let Phase::Map { load, loaded: true } = phase else {
             return;
         };
@@ -1126,32 +1136,49 @@ impl WorldSession {
         // simulation - and its sync copy of every agent - by this number
         // (`ASURA/crates/asura-world/src/instance.rs:369`, `world_simulation_tick`); a counter here makes
         // everything the client draws run at the wrong speed.
-        let elapsed = now.duration_since(clock.last_tick);
-        clock.last_tick = now;
+        // Whole milliseconds, which is what the message holds: the rest stays for the next one, so this
+        // copy and the client's walk the same time.
+        let ms = u32::try_from(clock.last_tick.elapsed().as_millis()).unwrap_or(u32::MAX);
+        if ms == 0 {
+            return;
+        }
+        let elapsed = std::time::Duration::from_millis(u64::from(ms));
+        clock.last_tick += elapsed;
         // The map's clock advances every agent by the elapsed time, and **the doorway is decided on the
         // segment the advance walked** - not on a report's - because that is the copy this server
         // believes and the one the client is drawn from (`ASURA/crates/asura-world/src/instance.rs:290-308`).
-        let (crossed, walk) = self.step_map(state, elapsed);
-        let mut frames = vec![misc_packets::world_simulation_tick(
-            u32::try_from(elapsed.as_millis()).unwrap_or(u32::MAX),
-        )];
-        if let Some(walk) = walk {
-            frames.push(walk);
+        let (crossed, mut frames, orders) = self.step_map(state, ms);
+        // A client that is not told a walker's next point draws it standing at the last one.
+        if !orders.is_empty()
+            && let Some(copy) = self.my_copy(state)
+            && let Ok(copy) = copy.lock()
+        {
+            copy.broadcast(state.player_id(), &orders);
         }
-        // The body regenerates over the same time (`Player::Update` -> `Player::RegenerateAll`,
-        // `Player.cpp:1801`), and whatever changed on it - by regeneration or by a command since the last
-        // tick - is told (`Object::BuildValuesUpdate`, sent by the map's update). Only the player itself
-        // is told for now.
+        // The body's effects run their time (`Unit::Update` -> `_UpdateSpells`), then it regenerates over
+        // the same time (`Player::Update` -> `Player::RegenerateAll`, `Player.cpp:1801`), and whatever
+        // changed on it - by either or by a command since the last tick - is told
+        // (`Object::BuildValuesUpdate`, sent by the map's update). The others in the copy are told how
+        // the effects show; health and energy only the player itself is told for now.
         let rules = self.world.body_rules();
-        if let Some(vitals) = self.with_agent(state, |agent| {
+        if let Some((effects, vitals)) = self.with_agent(state, |agent| {
+            agent.update_effects(elapsed);
             agent.unit.regenerate_all(elapsed, rules);
-            agent.take_vitals_update(rules)
+            (agent.take_effect_update(), agent.take_vitals_update(rules))
         }) {
+            frames.extend(effects.own);
             frames.extend(vitals);
+            if !effects.others.is_empty()
+                && let Some(copy) = self.my_copy(state)
+                && let Ok(copy) = copy.lock()
+            {
+                copy.broadcast(state.player_id(), &effects.others);
+            }
         }
         // The tick is periodic, so its report is routine: a `Trace` line, because one line per connection
         // per `World.SimulationTickMs` would be the whole of the log.
         self.send_quiet(peer, &frames, "a tick");
+        self.record_body(state);
         if let Some((from, to)) = crossed {
             // The travelling body leaves the map it is in: the clock that crossed it has already been
             // announced, then the transfer is served, and the connection ends.
@@ -1169,6 +1196,20 @@ impl WorldSession {
     ///
     /// Answers whether the connection goes on.
     fn dispatch(&self, live: &mut Live, header: u16, message: &[u8]) -> bool {
+        if matches!(
+            header,
+            CLIENT_MOVE_TO_COORD
+                | CLIENT_MOVE_TO_COORD_WITH_DIR
+                | CLIENT_CANCEL_MOVEMENT
+                | CLIENT_LAST_POS_BEFORE_MOVE_CANCELED
+        ) {
+            self.run_clock(live);
+            // The time since the last tick took the body through a doorway: it is leaving.
+            if live.state.moved {
+                return true;
+            }
+            self.record_walk(&mut live.state, |recording, _| recording.from_client(message));
+        }
         let Live {
             peer,
             state,
@@ -1392,6 +1433,33 @@ impl WorldSession {
         state.agent.as_mut().map(work)
     }
 
+    /// The server's log.
+    pub(crate) fn log(&self) -> &Log {
+        &self.log
+    }
+
+    /// Run `work` on this account's walk recording and its body, when `/debug walk` is recording one.
+    pub(crate) fn record_walk(
+        &self,
+        state: &mut Connection,
+        work: impl FnOnce(&mut crate::movement::walk_recorder::WalkRecording, &crate::agents::Agent),
+    ) {
+        let (account, map_id) = (state.account, state.map_id());
+        self.with_agent(state, |agent| {
+            let map = || {
+                let file = self.world.maps().iter().find(|map| map.id == map_id).map_or(0, |map| map.file_id);
+                (map_id, file, agent.agent_id)
+            };
+            self.world.walks().with(&account, &self.queues, map, |recording| work(recording, agent));
+        });
+    }
+
+    /// Write down where the body is, when a walk is being recorded.
+    fn record_body(&self, state: &mut Connection) {
+        let map_id = state.map_id() as i32;
+        self.record_walk(state, |recording, agent| recording.body(self.world.graphs(), map_id, agent));
+    }
+
     /// The running copy this connection's player is in, once the load has entered one.
     pub(crate) fn my_copy(
         &self,
@@ -1528,7 +1596,23 @@ impl WorldSession {
         // creates have to be the same place. The saved position is read here, once, because it is what
         // a reconnect to the map the character left resumes at (R14,
         // `ASURA/crates/asura-world/src/agent.rs:531-545`).
-        let saved = self.saved_position(&sheet);
+        // One that is not on the ground is dropped, and the character enters as one never saved:
+        // AzerothCore moves such a player to a place that is (`IsPositionValid`,
+        // `PlayerStorage.cpp:5246-5250`). From there no walk could start.
+        let saved = self.saved_position(&sheet).filter(|saved| {
+            let at = crate::terrain::Pos { x: saved.x, y: saved.y, plane: saved.plane.max(0) as u16 };
+            let ground = self.world.graphs().is_ground(saved.map_id as i32, at);
+            if !ground {
+                self.say(
+                    LogLevel::Warn,
+                    format!(
+                        "The character was saved at ({:.1}, {:.1}) plane {} of map {}, which is not on the ground; the entry rule places it without one.",
+                        saved.x, saved.y, saved.plane, saved.map_id
+                    ),
+                );
+            }
+            ground
+        });
         let entry = self.entry_point(state, map, saved);
         let load_started = std::time::Instant::now();
         // The character as the load is told it: the two ids it is named by, where it stands, what it
@@ -1770,6 +1854,7 @@ impl WorldSession {
             }
         }
         self.queues.send(frames);
+        self.world.walks().sent(&self.queues, frames);
         self.say(
             level,
             format!(
@@ -1871,36 +1956,54 @@ impl WorldSession {
         }
     }
 
-    /// One step of the map's clock: advance this agent by `elapsed`, and answer the waypoint it crossed
+    /// One step of the map's clock: advance this agent by `ms`, and answer the ticks and orders it makes
     /// and the doorway its own movement crossed.
     ///
     /// `ASURA/crates/asura-world/src/instance.rs:290-308`, `Instance::step`: the agents are advanced
-    /// first, and **the doorway is tested on the segment the advance walked** - `before` to `after`,
-    /// where both are this server's own copy - because that is the position the client is drawn from. A
-    /// crossing found here is served immediately (`connection.rs:498-502`, biased ahead of everything).
-    fn step_map(&self, state: &mut Connection, elapsed: std::time::Duration) -> StepOutcome {
+    /// first, and **the doorway is tested on the segment the advance walked**, both ends of which are this
+    /// server's own copy, because that is the position the client is drawn from. A crossing found here is
+    /// served immediately (`connection.rs:498-502`, biased ahead of everything).
+    fn step_map(&self, state: &mut Connection, ms: u32) -> StepOutcome {
         let map_id = state.map_id();
         self.with_agent(state, |agent| {
-            let before = agent.position;
-            let waypoint = agent.advance(elapsed.as_secs_f32());
-            let after = agent.position;
-            let crossed = if before != after {
-                self.world.portals().crossed(map_id, before, after)
-            } else {
-                None
-            };
-            let walk = waypoint.map(|waypoint| {
-                agent_packets::agent_move_to_point(
-                    agent.agent_id,
-                    (waypoint.pos.x, waypoint.pos.y),
-                    waypoint.pos.plane,
-                    agent.plane,
-                )
-                .1
+            let legs = agent.advance(ms, |at, cell, heading| {
+                match self.world.graphs().walk_direction(
+                    map_id as i32,
+                    at,
+                    cell,
+                    heading,
+                    crate::terrain::pathfind::directional::DirectionalSettings::default(),
+                ) {
+                    crate::terrain::Walk::Found(points) => points,
+                    crate::terrain::Walk::NoPath | crate::terrain::Walk::NoGraph => Vec::new(),
+                }
             });
-            (crossed.map(|_| (before, after)), walk)
+            let crossed = legs
+                .iter()
+                .filter(|leg| leg.from != leg.to)
+                .find(|leg| self.world.portals().crossed(map_id, leg.from, leg.to).is_some())
+                .map(|leg| (leg.from, leg.to));
+            let mut frames = Vec::new();
+            let mut orders = Vec::new();
+            for leg in legs {
+                if leg.ms > 0 {
+                    frames.push(misc_packets::world_simulation_tick(leg.ms));
+                }
+                if let Some((next, plane)) = leg.order {
+                    let order = agent_packets::agent_move_to_point(
+                        agent.agent_id,
+                        (next.pos.x, next.pos.y),
+                        next.pos.plane,
+                        plane,
+                    )
+                    .1;
+                    frames.push(order.clone());
+                    orders.push(order);
+                }
+            }
+            (crossed, frames, orders)
         })
-        .unwrap_or((None, None))
+        .unwrap_or_else(|| (None, vec![misc_packets::world_simulation_tick(ms)], Vec::new()))
     }
 
     /// Save where the character stood, so a later load resumes there (R14).
@@ -2148,7 +2251,7 @@ mod tests {
 
         // One step of the clock, long enough to carry the agent over the wall - and no client report
         // anywhere near it.
-        let (crossed, _) = session.step_map(&mut state, std::time::Duration::from_millis(500));
+        let (crossed, ..) = session.step_map(&mut state, 500);
         let (from, to) = crossed.expect("the clock crossed the arch the walk reached");
         assert!(from != to, "the segment is the advance's own");
         assert!(
@@ -2157,6 +2260,309 @@ mod tests {
                 .crossed(148, from, to)
                 .is_some_and(|crossed| crossed.to_map == Some(146)),
             "and it is the arch that leads to 146"
+        );
+    }
+
+    /// The client's second copy of its character: it moves by this server's orders and ticks, and by
+    /// nothing else.
+    struct SyncCopy {
+        at: (f32, f32),
+        plane: u16,
+        to: (f32, f32),
+        to_plane: u16,
+        base: f32,
+        factor: f32,
+        walking: bool,
+    }
+
+    impl SyncCopy {
+        fn standing(at: (f32, f32), plane: u16) -> Self {
+            Self { at, plane, to: at, to_plane: plane, base: 288.0, factor: 1.0, walking: false }
+        }
+
+        fn tick(&mut self, ms: u32) {
+            if !self.walking {
+                return;
+            }
+            let (dx, dy) = (self.to.0 - self.at.0, self.to.1 - self.at.1);
+            let left = dx.hypot(dy);
+            let step = self.base * self.factor * ms as f32 / 1000.0;
+            if left <= step {
+                self.at = self.to;
+                self.plane = self.to_plane;
+                self.walking = false;
+            } else {
+                self.at.0 += dx * step / left;
+                self.at.1 += dy * step / left;
+            }
+        }
+
+        fn order(&mut self, to: (f32, f32), to_plane: u16, plane: u16) {
+            (self.to, self.to_plane, self.plane, self.walking) = (to, to_plane, plane, true);
+        }
+    }
+
+    /// A session whose player stands on plane 0 of the Isle of the Nameless.
+    fn on_the_isle(agent: u32, at: (f32, f32)) -> (WorldSession, Connection) {
+        const ISLE: u32 = 280;
+        let graphs = crate::terrain::pathfind::PathGraphs::from_dump("../data/path-graphs.bin")
+            .expect("the shipped graphs");
+        let bound = graphs.bind(&[MapEntry {
+            id: ISLE,
+            kind: Some(map_kind::OUTPOST),
+            file_id: 165_811,
+            name: "Isle of the Nameless".to_string(),
+            instance_value: None,
+        }]);
+        assert_eq!(bound, 1);
+        let mut prepared = world();
+        prepared.set_graphs(graphs);
+        let session = WorldSession::new(Log::new(), &std::sync::Arc::new(prepared));
+        let mut state = Connection::new();
+        state.entered = Some((ISLE, 1));
+        state.place_agent(crate::agents::Agent::new(agent, at, 0, (1.0, 0.0), 288.0));
+        (session, state)
+    }
+
+    /// Retail's own walk over the Isle of the Nameless, 40 plane edges and 500 reports of it, answered by
+    /// this server: `recordings/client/feature/isle/arrive-and-tour.jsonl`. The client's messages go to the
+    /// handlers and retail's ticks to the clock.
+    ///
+    /// What it holds is what a client locks on when it is broken: every order starts from the plane the
+    /// client's copy is on, and the two copies are the same body.
+    #[test]
+    fn retail_s_tour_keeps_the_client_s_copy_and_this_one_together() {
+        const PLAYER: u64 = 25;
+        // `0x0020` at seq 1125.
+        let start = (-6036.0, -2519.0);
+        let (session, mut state) = on_the_isle(PLAYER as u32, start);
+        let mut client = SyncCopy::standing(start, 0);
+        let mut retail = SyncCopy::standing(start, 0);
+
+        let text = std::fs::read_to_string("../recordings/client/feature/isle/arrive-and-tour.jsonl")
+            .expect("the recording");
+        let mut waiting: Vec<(u16, Vec<u8>)> = Vec::new();
+        let (mut orders, mut close, mut ticks) = (0, 0, 0);
+        for line in text.lines() {
+            let row: serde_json::Value = serde_json::from_str(line).expect("a row");
+            let (Some(seq), Some(header), Some(data)) =
+                (row["seq"].as_u64(), row["header"].as_u64(), row["data"].as_str())
+            else {
+                continue;
+            };
+            if seq < 1399 {
+                continue;
+            }
+            let bytes: Vec<u8> = (0..data.len() / 2)
+                .map(|i| u8::from_str_radix(&data[i * 2..i * 2 + 2], 16).expect("hex"))
+                .collect();
+            let word = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().expect("four bytes"));
+            let float = |at: usize| f32::from_bits(word(at));
+            let mut frames = Vec::new();
+            if row["direction"] == "CToS" {
+                if [0x3D, 0x3E, 0x28, 0x47].contains(&header) {
+                    // The recording holds a message with a four-byte header, the handlers take two.
+                    let mut message = (header as u16 | 0x8000).to_le_bytes().to_vec();
+                    message.extend_from_slice(&bytes[4..]);
+                    waiting.push((header as u16, message));
+                }
+            } else if header == 0x1E {
+                retail.tick(word(4));
+                frames = session.step_map(&mut state, word(4)).1;
+                ticks += 1;
+            } else if header == 0x27 && u64::from(word(4)) == PLAYER {
+                // Retail's walker is sped up on the way; the three of them alike.
+                let base = float(8);
+                (client.base, retail.base) = (base, base);
+                let agent = state.agent.as_mut().expect("the body");
+                agent.motion.speed *= base / agent.speed_base;
+                agent.speed_base = base;
+            } else if [0x25, 0x28, 0x29, 0x2B].contains(&header) && u64::from(word(4)) == PLAYER {
+                // Retail has read the reports by now.
+                for (header, message) in waiting.drain(..) {
+                    match header {
+                        0x3D => session.answer_position_update(&mut state, "retail", &message),
+                        0x3E => session.answer_move_to_coord(&mut state, "retail", &message),
+                        0x28 => session.answer_cancel_movement(&mut state, "retail"),
+                        _ => session.answer_last_position(&mut state, "retail", &message),
+                    }
+                }
+                frames = session.queues.take_outgoing();
+                match header {
+                    0x28 => retail.walking = false,
+                    0x29 => retail.order((float(8), float(12)), word(16) as u16, word(20) as u16),
+                    0x2B => retail.factor = float(8),
+                    _ => {}
+                }
+            }
+            for frame in frames {
+                let word = |at: usize| u32::from_le_bytes(frame[at..at + 4].try_into().expect("four bytes"));
+                let half = |at: usize| u16::from_le_bytes([frame[at], frame[at + 1]]);
+                match half(0) {
+                    0x1E => client.tick(word(2)),
+                    0x28 => client.walking = false,
+                    0x29 => {
+                        orders += 1;
+                        assert_eq!(half(16), client.plane, "seq {seq}: ordered from the plane it is on");
+                        client.order((f32::from_bits(word(6)), f32::from_bits(word(10))), half(14), half(16));
+                    }
+                    0x2B => client.factor = f32::from_bits(word(6)),
+                    _ => {}
+                }
+            }
+            let body = state.agent.as_ref().expect("the body").here();
+            assert!(
+                (body.x - client.at.0).hypot(body.y - client.at.1) < 0.5 && body.plane == client.plane,
+                "seq {seq}: this copy at {body:?}, the client's at {:?} plane {}",
+                client.at,
+                client.plane
+            );
+            if header == 0x1E {
+                let apart = (body.x - retail.at.0).hypot(body.y - retail.at.1);
+                if apart < 40.0 {
+                    close += 1;
+                }
+            }
+        }
+        assert!(orders > 500, "{orders} orders");
+        // All but one stretch, seq 7270-7407: a wall of plane 43 the ray does not meet where retail's does.
+        assert!(close * 100 >= ticks * 97, "within 40 units of retail's own copy at {close} of {ticks} ticks");
+    }
+
+    /// The bridge a player was locked on (2026-12-28): the client is on plane 17 and the body is still 84
+    /// units short of its edge, where only plane 0 has ground. The body goes to the edge first, and is on
+    /// the bridge from there.
+    #[test]
+    fn a_report_from_a_bridge_takes_the_body_over_its_edge() {
+        let (session, mut state) = on_the_isle(7, (-6073.0, 476.0));
+        let mut report = 0x803D_u16.to_le_bytes().to_vec();
+        for value in [-6075.0_f32, 570.0] {
+            report.extend_from_slice(&value.to_le_bytes());
+        }
+        report.extend_from_slice(&17_u32.to_le_bytes());
+        for value in [-20.0_f32, 764.0] {
+            report.extend_from_slice(&value.to_le_bytes());
+        }
+        report.extend_from_slice(&1_u32.to_le_bytes());
+        let orders = |frames: Vec<Vec<u8>>| -> Vec<(f32, u16, u16)> {
+            frames
+                .iter()
+                .filter(|frame| frame[..2] == [0x29, 0])
+                .map(|frame| {
+                    (
+                        f32::from_le_bytes(frame[10..14].try_into().expect("y")),
+                        u16::from_le_bytes([frame[14], frame[15]]),
+                        u16::from_le_bytes([frame[16], frame[17]]),
+                    )
+                })
+                .collect()
+        };
+        session.answer_position_update(&mut state, "test", &report);
+        assert_eq!(orders(session.queues.take_outgoing()), [(560.0, 17, 0)], "to the edge, from plane 0");
+        let body = state.agent.as_ref().expect("the body").here();
+        assert_eq!((body.y, body.plane), (476.0, 0), "and the report moved nothing");
+
+        let told = orders(session.step_map(&mut state, 400).1);
+        assert_eq!(told.len(), 1);
+        assert_eq!((told[0].1, told[0].2), (17, 17), "then along the bridge, from it");
+
+        let graphs = session.world.graphs();
+        let at = |y: f32| crate::terrain::Pos { x: -6073.1, y, plane: 17 };
+        assert!(graphs.is_ground(280, at(600.0)));
+        assert!(!graphs.is_ground(280, at(476.3)), "the point the player was saved at");
+    }
+
+    /// What `/debug walk` leaves of a walk: each message, the decision with everything it was made from, and
+    /// the body after it.
+    #[test]
+    fn a_recorded_walk_holds_the_messages_the_decision_and_the_body() {
+        let (session, mut state) = on_the_isle(7, (-6073.0, 476.0));
+        let walks = session.world.walks();
+        let stamp = format!("session-test-{}", std::process::id());
+        let path = std::env::temp_dir().join(format!("walk-{stamp}.jsonl"));
+        let _ = std::fs::remove_file(&path);
+        walks.start(state.account, &std::env::temp_dir(), &stamp).expect("it starts");
+
+        // A stopping point on plane 17 where only plane 0 has ground: no way, and the client is off it.
+        let mut stop = 0x8047_u16.to_le_bytes().to_vec();
+        for value in [-6073.1_f32, 476.3] {
+            stop.extend_from_slice(&value.to_le_bytes());
+        }
+        stop.extend_from_slice(&17_u32.to_le_bytes());
+        session.record_walk(&mut state, |recording, _| recording.from_client(&stop));
+        session.answer_last_position(&mut state, "test", &stop);
+        // And one on the ground, which the body walks to.
+        stop[10] = 0;
+        session.answer_last_position(&mut state, "test", &stop);
+        session.record_body(&mut state);
+        let (file, counts, failure) = walks.stop(&state.account).expect("it was running");
+
+        let rows: Vec<serde_json::Value> = std::fs::read_to_string(&file)
+            .expect("the file")
+            .lines()
+            .map(|line| serde_json::from_str(line).expect("a row"))
+            .collect();
+        std::fs::remove_file(&file).expect("the file is removed");
+        assert_eq!(failure, None);
+        assert_eq!((counts.asked, counts.unanswered, counts.client_off_ground), (2, 1, 1));
+        let kinds: Vec<&str> = rows.iter().map(|row| row["row"].as_str().expect("a kind")).collect();
+        assert_eq!(kinds, ["start", "map", "message", "path", "path", "message", "message", "body", "stop"]);
+        assert_eq!((&rows[1]["map"], &rows[1]["agent"]), (&280.into(), &7.into()));
+        assert_eq!((&rows[3]["answer"], &rows[3]["client_on_ground"]), (&"no way".into(), &false.into()));
+        assert_eq!(rows[4]["answer"], "found");
+        assert_eq!(rows[6]["from"], "server");
+        // The number in the file is the number the decision was made with.
+        assert_eq!(rows[4]["client"][0].as_f64().expect("x") as f32, -6073.1);
+        assert_eq!(rows[7]["body"], serde_json::Value::Null);
+        assert_eq!(rows[7]["on_ground"], true);
+    }
+
+    /// The client's own frame for a typed command (`0x8064`: `{agent u32, text String16}`), from an account
+    /// with no level: the log holds what was typed and what was answered, so neither can be lost unseen.
+    #[test]
+    fn a_typed_command_and_its_answer_are_both_in_the_chat_log() {
+        let dir = std::env::temp_dir().join(format!("kryta-chat-line-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a folder");
+        let config = common::configuration::Config::parse(
+            &format!(
+                "LogsDir = \"{}\"\nAppender.Chat = 2,5,4,Chat.log,w\nLogger.chat = 4,Chat\n",
+                dir.display()
+            ),
+            "test.conf".into(),
+            Default::default(),
+        );
+        let log = Log::new();
+        assert!(log.initialize(&config).expect("a log").is_empty());
+        let mut prepared = world();
+        prepared.set_settings(crate::world::world_config::WorldConfig {
+            chat_log: true,
+            ..Default::default()
+        });
+        let session = WorldSession::new(log.clone(), &std::sync::Arc::new(prepared));
+        let mut state = Connection::new();
+
+        let text: Vec<u16> = "/debug walk start".encode_utf16().collect();
+        let mut message = CLIENT_CHAT_MESSAGE.to_le_bytes().to_vec();
+        message.extend_from_slice(&0_u32.to_le_bytes());
+        message.extend_from_slice(&(text.len() as u16).to_le_bytes());
+        message.extend(text.iter().flat_map(|unit| unit.to_le_bytes()));
+        let sheet = CharacterSheet::missing([0; 16]);
+        session.answer_chat_message(&mut state, "test", &message, &sheet);
+        // A player gets the answer: a body and its tag. A game master sees the line typed first.
+        let player_got = session.queues.take_outgoing().len();
+        state.security = common::common::AccountTypes::GameMaster;
+        session.answer_chat_message(&mut state, "test", &message, &sheet);
+        assert_eq!((player_got, session.queues.take_outgoing().len()), (2, 4));
+        log.shutdown();
+
+        let written = std::fs::read_to_string(dir.join("Chat.log")).expect("the file");
+        std::fs::remove_dir_all(&dir).expect("the folder is removed");
+        let lines: Vec<&str> = written.lines().collect();
+        assert_eq!(lines[0], format!("[chat.command] Player {} types: /debug walk start", sheet.name));
+        assert_eq!(lines.len(), 4);
+        assert_eq!(
+            lines[1..2],
+            ["[chat.system] Player number 1 is answered: Command 'debug walk start' does not exist"]
         );
     }
 

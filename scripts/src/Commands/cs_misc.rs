@@ -4,7 +4,8 @@
 //! `commands` (both `Console::Yes`, level 0 in `command.sql`), and GWPS's `stuck`, which is
 //! AzerothCore's `unstuck` subject but GWPS's behaviour (`GmChat.c`, as
 //! `ASURA/crates/asura-world/src/chat.rs:260-287` ports it): it broadcasts where the agent stands,
-//! **not** `AGENT_STOP_MOVING` - that is what `0x8028` answers.
+//! **not** `AGENT_STOP_MOVING` - that is what `0x8028` answers. And `effect` and `effect remove`, which put a
+//! skill's effect on the selected body and take it off.
 //!
 //! **Ported thin, and said so.** The rest of `cs_misc` (`die`, `revive`, `damage`, `kick`, `mute`,
 //! `summon`, `appear`, `gps`, `save`, `combatstop` and the others) is not here; `die`, `revive` and
@@ -13,6 +14,7 @@
 use game::accounts::rbac;
 use game::chat::chat_commands::{ChatCommandBuilder, ChatCommandTable, Console, Tail};
 use game::chat::chat_handler::ChatHandler;
+use game::chat::language;
 use game::scripting::{CommandScript, ScriptMgr, ScriptObject};
 
 struct MiscCommandscript;
@@ -26,6 +28,23 @@ impl ScriptObject for MiscCommandscript {
 impl CommandScript for MiscCommandscript {
     fn get_commands(&self) -> ChatCommandTable {
         vec![
+            ChatCommandBuilder::table(
+                "effect",
+                vec![
+                    ChatCommandBuilder::command(
+                        "remove",
+                        handle_effect_remove_command,
+                        rbac::RBAC_PERM_COMMAND_UNAURA,
+                        Console::No,
+                    ),
+                    ChatCommandBuilder::command(
+                        "",
+                        handle_effect_command,
+                        rbac::RBAC_PERM_COMMAND_AURA,
+                        Console::No,
+                    ),
+                ],
+            ),
             ChatCommandBuilder::command(
                 "commands",
                 handle_commands_command,
@@ -41,6 +60,44 @@ impl CommandScript for MiscCommandscript {
             ChatCommandBuilder::command("stuck", handle_stuck_command, 0, Console::No),
         ]
     }
+}
+
+/// `effect #skillid` (`HandleAuraCommand`, `cs_misc.cpp:651-677`): the skill's effect on the selected body,
+/// put there by that body itself, at rank 0 and for the skill's own duration. AzerothCore answers
+/// nothing when it works. A skill whose effect this server does not carry yet is answered with that.
+fn handle_effect_command(handler: &mut ChatHandler<'_>, (skill_id,): (u32,)) -> bool {
+    let Some(skill) = handler.world().skills().get(skill_id) else {
+        handler.send_error_message(language::LANG_COMMAND_NOSPELLFOUND);
+        return false;
+    };
+    let mut added = Ok(());
+    if !handler.with_selected_player(&mut |player| added = player.add_effect(skill, player.agent_id, 0)) {
+        handler.send_error_message(language::LANG_SELECT_CHAR_OR_CREATURE);
+        return false;
+    }
+    if let Err(reason) = added {
+        handler.send_error_message(&format!("{reason}."));
+        return false;
+    }
+    true
+}
+
+/// `effect remove #skillid` and `effect remove all` (`HandleUnAuraCommand`, `cs_misc.cpp:722-756`): the skill's effects
+/// off the selected body, or every effect.
+fn handle_effect_remove_command(handler: &mut ChatHandler<'_>, (skills,): (String,)) -> bool {
+    if !handler.has_selected_player() {
+        handler.send_error_message(language::LANG_SELECT_CHAR_OR_CREATURE);
+        return false;
+    }
+    if skills == "all" {
+        return handler.with_selected_player(&mut |player| player.remove_all_effects());
+    }
+    let known = skills.parse().ok().filter(|id| handler.world().skills().get(*id).is_some());
+    let Some(skill_id) = known else {
+        handler.send_error_message(language::LANG_COMMAND_NOSPELLFOUND);
+        return false;
+    };
+    handler.with_selected_player(&mut |player| player.remove_effects_of(skill_id))
 }
 
 /// `commands` (`HandleCommandsCommand`, `cs_misc.cpp:1158-1162`): every command the speaker can see.
@@ -87,4 +144,120 @@ fn handle_stuck_command(handler: &mut ChatHandler<'_>, (): ()) -> bool {
 pub fn add_sc_misc_commandscript(mgr: &mut ScriptMgr) -> Result<(), String> {
     mgr.add_command_script(Box::new(MiscCommandscript))
         .map(|_| ())
+}
+
+#[cfg(test)]
+mod tests {
+    use game::agents::Agent;
+    use game::chat::chat_handler::{ChatHandler, ChatSession};
+    use game::world::World;
+
+    /// A game master with a body, and the lines it was answered.
+    struct GameMaster {
+        agent: Agent,
+        lines: Vec<String>,
+    }
+
+    impl ChatSession for GameMaster {
+        fn security(&self) -> common::common::AccountTypes {
+            common::common::AccountTypes::GameMaster
+        }
+        fn has_permission(&self, _permission_id: u32) -> bool {
+            true
+        }
+        fn player_name(&self) -> String {
+            "Tester".into()
+        }
+        fn account(&self) -> [u8; 16] {
+            [7; 16]
+        }
+        fn logs_dir(&self) -> std::path::PathBuf {
+            std::env::temp_dir()
+        }
+        fn timestamp(&self) -> String {
+            format!("command-test-{}", std::process::id())
+        }
+        fn send_sys_line(&mut self, line: &str) {
+            self.lines.push(line.to_string());
+        }
+        fn with_player(&mut self, work: &mut dyn FnMut(&mut Agent)) -> bool {
+            work(&mut self.agent);
+            true
+        }
+        fn send_frames(&mut self, _frames: Vec<Vec<u8>>, _what: &str) {}
+        fn teleport(&mut self, _destination: &str) {}
+        fn log(&mut self, _line: &str) {}
+        fn usage_context(&mut self) -> String {
+            String::new()
+        }
+    }
+
+    /// The commands as a player types them, and the file they leave.
+    #[test]
+    fn debug_walk_records_from_start_to_stop_with_the_marks_in_it() {
+        let log = common::logging::Log::new();
+        let mut scripts = game::scripting::ScriptMgr::new();
+        scripts.set_script_loader(crate::add_scripts);
+        scripts.initialize().unwrap();
+        let mut world = World::new(1);
+        world.set_scripts(scripts);
+        world.load_commands("../config/flavors/Vanilla/Server/commands.json", &log).unwrap();
+        let mut master = GameMaster {
+            agent: Agent::new(1, (12.5, -3.0), 4, (1.0, 0.0), 288.0),
+            lines: Vec::new(),
+        };
+        let path = master.logs_dir().join(format!("walk-{}.jsonl", master.timestamp()));
+        let _ = std::fs::remove_file(&path);
+        let mut say = |line: &str| -> Vec<String> {
+            ChatHandler::new(&world, &mut master).parse_commands(line);
+            std::mem::take(&mut master.lines)
+        };
+        let none = "No walk is being recorded. /debug walk start starts one.";
+        assert_eq!(say("debug walk mark \"too early\""), [none]);
+        assert_eq!(say("debug walk stop"), [none]);
+        assert_eq!(say("debug walk start"), [format!("Recording your walk: {}", path.display())]);
+        assert!(say("debug walk start")[0].starts_with("A walk is already being recorded"));
+        assert_eq!(say("debug walk mark \"rubber band at the stairs\""), ["Mark 1: rubber band at the stairs"]);
+        assert_eq!(say("debug walk mark stuck again"), ["Mark 2: stuck again"]);
+        assert!(say("debug walk mark")[0].starts_with("Syntax: /debug walk mark"), "no text is answered with the help");
+        let told = say("debug walk stop");
+        assert_eq!(told[0], "Walk recorded: 0 s, 2 mark(s), 0 movement(s).");
+        let rows = std::fs::read_to_string(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        let rows: Vec<&str> = rows.lines().collect();
+        assert_eq!(rows.len(), 4, "start, two marks, stop");
+        assert!(rows[1].contains("rubber band at the stairs") && rows[1].contains("[12.5,-3.0,4]"), "{}", rows[1]);
+    }
+
+    /// The commands as a player types them, against the flavor's own command table and skills.
+    #[test]
+    fn effect_puts_a_condition_on_and_effect_remove_takes_it_off() {
+        let log = common::logging::Log::new();
+        let mut scripts = game::scripting::ScriptMgr::new();
+        scripts.set_script_loader(crate::add_scripts);
+        scripts.initialize().unwrap();
+        let mut world = World::new(1);
+        world.set_scripts(scripts);
+        world.load_commands("../config/flavors/Vanilla/Server/commands.json", &log).unwrap();
+        world.load_skills("../config/flavors/Vanilla/World", &log).unwrap();
+        let mut master = GameMaster {
+            agent: Agent::new(1, (0.0, 0.0), 0, (1.0, 0.0), 288.0),
+            lines: Vec::new(),
+        };
+        let mut say = |line: &str| -> (Vec<u32>, Vec<String>) {
+            ChatHandler::new(&world, &mut master).parse_commands(line);
+            let on = master.agent.unit.effects().iter().map(|effect| effect.skill_id).collect();
+            (on, std::mem::take(&mut master.lines))
+        };
+        assert_eq!(say("effect 478"), (vec![478], vec![]));
+        assert_eq!(say("effect 478"), (vec![478], vec![]), "again is a renewal, not a second one");
+        assert_eq!(say("effect 480").0, [478, 480]);
+        assert_eq!(say("effect remove 478"), (vec![480], vec![]));
+        assert_eq!(say("effect 481").0, [480, 481]);
+        assert_eq!(say("effect remove all"), (vec![], vec![]));
+        assert_eq!(say("effect 999999"), (vec![], vec!["No skills found!".to_string()]));
+        assert_eq!(say("effect remove nothing"), (vec![], vec!["No skills found!".to_string()]));
+        let (on, lines) = say("effect 194");
+        assert_eq!((on, lines), (vec![], vec!["Flare (194) is not an effect this server puts on a body yet.".to_string()]));
+    }
 }

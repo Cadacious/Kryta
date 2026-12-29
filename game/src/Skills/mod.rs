@@ -13,7 +13,11 @@
 //! - `Terms.rs`: the terms a pack's skills are written in, from the pack's `terms.json`.
 //! - `Factory.rs`: what can be worked out from a record alone - its amounts at a rank and the kind
 //!   of cast it is.
+//! - `Effects.rs`: a skill in force on a body for a time, and the list a body holds of them
+//!   (AzerothCore's `Spells/Auras/`). The ten conditions today.
 
+#[path = "Effects.rs"]
+pub mod effects;
 #[path = "Catalog.rs"]
 pub mod catalog;
 #[path = "Categories.rs"]
@@ -27,6 +31,7 @@ pub mod record;
 #[path = "Terms.rs"]
 pub mod terms;
 
+pub use effects::{ActiveEffect, ActiveEffects};
 pub use catalog::Catalog;
 pub use categories::{Answer, Categories, Question};
 pub use does::{Change, Clause, Does, Lasting, Part, PartKind, Rule, Source, Term};

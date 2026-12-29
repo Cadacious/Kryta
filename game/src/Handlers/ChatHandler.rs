@@ -18,6 +18,7 @@
 
 use common::logging::LogLevel;
 
+use crate::scripting::ChatTarget;
 use crate::server::packets::chat_packets;
 use crate::server::world_session::{CharacterSheet, Connection, WorldSession};
 
@@ -81,11 +82,19 @@ impl WorldSession {
                     );
                     return;
                 }
-                let channel = match speaker {
-                    '#' => chat_packets::CHANNEL_GROUP,
-                    '$' => chat_packets::CHANNEL_TRADE,
-                    _ => chat_packets::CHANNEL_ALL,
+                let (channel, target) = match speaker {
+                    '#' => (chat_packets::CHANNEL_GROUP, ChatTarget::Party),
+                    '$' => (chat_packets::CHANNEL_TRADE, ChatTarget::Channel("Trade")),
+                    _ => (chat_packets::CHANNEL_ALL, ChatTarget::Say),
                 };
+                // `sScriptMgr->OnPlayerCanUseChat` (`Player.cpp:9594`, `ChatHandler.cpp:466`, `:600`): the
+                // chat log is one of its scripts (`scripts/src/World/chat_log.rs`).
+                let may_speak = self.world.scripts().lock().is_ok_and(|scripts| {
+                    scripts.on_player_can_use_chat(&self.world, self.log(), &sheet.name, target, &spoken)
+                });
+                if !may_speak {
+                    return;
+                }
                 let Some(player) = self.player_tag(state, peer) else {
                     return;
                 };
@@ -115,14 +124,31 @@ impl WorldSession {
                 // scripts' (`scripts/src/Commands/`), with the flavor's help and levels laid over them
                 // (`docs/decisions/0011-the-command-surface-is-content.md`). There is no match on a
                 // command here.
+                self.log_chat("chat.command", || format!("Player {} types: /{spoken}", sheet.name));
+                // The text comes back in the answers, so it is held to a spoken line's rule.
+                if !chat_packets::valid_user_message(&text[1.min(text.len())..]) {
+                    return;
+                }
+                // Above a player's level the chat is a console: the line typed is shown, and every line
+                // is answered. A player's client shows what retail's does
+                // (`docs/decisions/0011-the-command-surface-is-content.md`).
+                let console = state.security > common::common::AccountTypes::Player;
+                if console {
+                    self.send_server_line(state, peer, &format!("> /{spoken}"));
+                }
                 let world = std::sync::Arc::clone(&self.world);
-                let mut line = ChatLine { session: self, state, peer, sheet };
+                let mut line = ChatLine { session: self, state, peer, sheet, answered: false };
                 let mut handler = crate::chat::chat_handler::ChatHandler::new(&world, &mut line);
                 if !handler.parse_commands(&spoken) {
                     self.say(
                         LogLevel::Debug,
-                        format!("Gameplay connection from {peer}: {spoken:?} is not a command line; nothing is answered."),
+                        format!("Gameplay connection from {peer}: {spoken:?} is not a command line."),
                     );
+                    if console {
+                        self.answer_line(state, peer, "Not a command. /commands lists them.");
+                    }
+                } else if console && !line.answered {
+                    self.answer_line(state, peer, "Done.");
                 }
             }
             other => {
@@ -147,6 +173,15 @@ impl WorldSession {
         }
     }
 
+    /// A line for the chat log that no script hook carries: a command as it was typed, whoever typed it and
+    /// whether or not it is taken, and what the server answered. AzerothCore logs only the commands that ran
+    /// for an account above a player (`docs/decisions/0011-the-command-surface-is-content.md`).
+    fn log_chat(&self, kind: &str, line: impl FnOnce() -> String) {
+        if self.world.settings().chat_log {
+            self.log().out(LogLevel::Info, kind, line());
+        }
+    }
+
     /// One line the server composed, on the wire and in the log.
     ///
     /// Reference: `GameSrv_SendInvalidCommand` (`GmChat.c:116-143`) - the body, then `0x005E` on
@@ -160,16 +195,28 @@ impl WorldSession {
         peer: &str,
         text: &str,
     ) {
+        let sent = self.send_server_line(state, peer, text);
+        self.log_chat("chat.system", || {
+            format!(
+                "Player number {} is {}: {text}",
+                state.player_id(),
+                if sent { "answered" } else { "not answered" }
+            )
+        });
+        self.say(LogLevel::Debug, format!("Gameplay connection from {peer}: {text}"));
+    }
+
+    /// The pair on the wire, and whether it was sent.
+    fn send_server_line(&self, state: &Connection, peer: &str, text: &str) -> bool {
         let Some(player) = self.player_tag(state, peer) else {
-            return;
+            return false;
         };
         let mut frames = chat_packets::all_chat_frames(text);
         frames.push(chat_packets::chat_message_server(
             player,
             chat_packets::CHANNEL_GLOBAL,
         ));
-        self.send(peer, &frames, "an answer");
-        self.say(LogLevel::Debug, format!("Gameplay connection from {peer}: {text}"));
+        self.send(peer, &frames, "an answer")
     }
 
 }
@@ -181,6 +228,8 @@ struct ChatLine<'s> {
     state: &'s mut Connection,
     peer: &'s str,
     sheet: &'s CharacterSheet,
+    /// Whether the command has said anything.
+    answered: bool,
 }
 
 impl crate::chat::chat_handler::ChatSession for ChatLine<'_> {
@@ -213,8 +262,21 @@ impl crate::chat::chat_handler::ChatSession for ChatLine<'_> {
         self.sheet.name.clone()
     }
 
+    fn account(&self) -> [u8; 16] {
+        self.state.account
+    }
+
+    fn logs_dir(&self) -> std::path::PathBuf {
+        self.session.log().logs_dir()
+    }
+
+    fn timestamp(&self) -> String {
+        common::logging::log_message::backup_suffix().replace(' ', "_")
+    }
+
     /// One `CHAT_MSG_SYSTEM` line is this client's server-composed line (`answer_line`).
     fn send_sys_line(&mut self, line: &str) {
+        self.answered = true;
         self.session.answer_line(self.state, self.peer, line);
     }
 
@@ -227,11 +289,20 @@ impl crate::chat::chat_handler::ChatSession for ChatLine<'_> {
     }
 
     fn teleport(&mut self, destination: &str) {
+        // It answers every outcome itself, before the redirect.
+        self.answered = true;
         self.session.answer_teleport_command(self.state, self.peer, self.sheet, destination);
     }
 
     fn log(&mut self, line: &str) {
-        self.session.say(LogLevel::Debug, format!("Gameplay connection from {}: {line}", self.peer));
+        // `LOG_GM(accountId, ...)`: the `commands.gm` logger, with the account for a file name's `%s`
+        // (`ChatCommand.cpp:156-190`, `Log.h:164-165`).
+        self.session.log().out_with_param(
+            LogLevel::Info,
+            "commands.gm",
+            line,
+            self.state.account_id.to_string(),
+        );
     }
 
     fn usage_context(&mut self) -> String {

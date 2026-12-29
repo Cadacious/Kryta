@@ -492,6 +492,9 @@ fn load_maps(
     // feature in the pack (`docs/decisions/0020-mechanic-rules-are-the-flavors.md`). AzerothCore loads
     // its base stats in the same pass (`ObjectMgr::LoadPlayerInfo`, `LoadCreatureClassLevelStats`).
     world.load_body_rules(&world_pack, log)?;
+    // Every skill of the pack: what an effect on a body is, and later what a cast does. AzerothCore loads
+    // its spells in the same pass (`SpellMgr::LoadSpellInfoStore`).
+    world.load_skills(&world_pack, log)?;
     // The maps this world can put a client in: a record the pack states no type or no blob for is a
     // destination the client can resolve and this world cannot load, so it is not asked for a graph
     // (`ASURA/crates/asura-world/src/catalogue.rs:54-63`).

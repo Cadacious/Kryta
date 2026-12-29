@@ -98,6 +98,36 @@ pub trait CommandScript: ScriptObject + Send {
     fn get_commands(&self) -> crate::chat::chat_commands::ChatCommandTable;
 }
 
+/// Where a player's chat line goes: AzerothCore tells its hooks apart by the receiver's type - none, a
+/// `Group`, a `Channel` (`PlayerScript.h:689-741`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChatTarget {
+    /// `CHAT_MSG_SAY`: All chat.
+    Say,
+    /// `CHAT_MSG_PARTY`: Team chat.
+    Party,
+    /// `CHAT_MSG_CHANNEL`, by the channel's name: Trade.
+    Channel(&'static str),
+}
+
+/// A script that answers a player's moments.
+///
+/// Reference: `class PlayerScript` (`ScriptDefines/PlayerScript.h`). **Ported thin, and said so:** of its
+/// hooks only `OnPlayerCanUseChat`, whose private and guild forms wait for whispers and guilds.
+pub trait PlayerScript: ScriptObject + Send {
+    /// A player is about to speak; `false` stops the line (`OnPlayerCanUseChat`, `PlayerScript.h:689-741`).
+    fn on_player_can_use_chat(
+        &self,
+        _world: &crate::world::World,
+        _log: &common::logging::Log,
+        _player: &str,
+        _target: ChatTarget,
+        _msg: &str,
+    ) -> bool {
+        true
+    }
+}
+
 /// One registered script: what the reference keeps in `ScriptPointerList` plus its enabled hooks.
 ///
 /// The box is dropped when the manager is, which is the reference's `ScriptMgr::Unload`
@@ -125,6 +155,8 @@ impl std::fmt::Debug for Registered {
 pub struct ScriptMgr {
     /// The command scripts, in the order they were registered (`ScriptRegistry<CommandScript>`).
     command_scripts: Vec<Box<dyn CommandScript>>,
+    /// The player scripts, in the order they were registered (`ScriptRegistry<PlayerScript>`).
+    player_scripts: Vec<Box<dyn PlayerScript>>,
     loader: Option<ScriptLoader>,
     modules_loader: Option<ScriptLoader>,
     /// The registered scripts, in the order they were registered: the index is the id the reference
@@ -143,6 +175,10 @@ impl std::fmt::Debug for ScriptMgr {
             .field(
                 "command_scripts",
                 &self.command_scripts.iter().map(|script| script.name().to_string()).collect::<Vec<_>>(),
+            )
+            .field(
+                "player_scripts",
+                &self.player_scripts.iter().map(|script| script.name().to_string()).collect::<Vec<_>>(),
             )
             .field("initialized", &self.initialized)
             .finish()
@@ -185,7 +221,7 @@ impl ScriptMgr {
         if self.ids.contains_key(&name) {
             return Err(format!("'{name}' is registered twice"));
         }
-        let id = self.scripts.len() as u32;
+        let id = self.script_count();
         self.ids.insert(name, id);
         self.scripts.push(Registered {
             hooks: hooks.to_vec(),
@@ -204,10 +240,37 @@ impl ScriptMgr {
         if self.ids.contains_key(&name) {
             return Err(format!("'{name}' is registered twice"));
         }
-        let id = (self.scripts.len() + self.command_scripts.len()) as u32;
+        let id = self.script_count();
         self.ids.insert(name, id);
         self.command_scripts.push(script);
         Ok(id)
+    }
+
+    /// Register one player script (`PlayerScript::PlayerScript(name, enabledHooks)`, `PlayerScript.cpp`).
+    pub fn add_player_script(&mut self, script: Box<dyn PlayerScript>) -> Result<u32, String> {
+        let name = script.name().to_string();
+        if self.ids.contains_key(&name) {
+            return Err(format!("'{name}' is registered twice"));
+        }
+        let id = self.script_count();
+        self.ids.insert(name, id);
+        self.player_scripts.push(script);
+        Ok(id)
+    }
+
+    /// Ask the player scripts whether a line may be spoken; the first refusal ends it
+    /// (`ScriptMgr::OnPlayerCanUseChat`, `PlayerScript.cpp:840-863`, `CALL_ENABLED_BOOLEAN_HOOKS`).
+    pub fn on_player_can_use_chat(
+        &self,
+        world: &crate::world::World,
+        log: &common::logging::Log,
+        player: &str,
+        target: ChatTarget,
+        msg: &str,
+    ) -> bool {
+        self.player_scripts
+            .iter()
+            .all(|script| script.on_player_can_use_chat(world, log, player, target, msg))
     }
 
     /// Every command script's table, in registration order (`ScriptMgr::GetChatCommands`,
@@ -236,8 +299,9 @@ impl ScriptMgr {
     /// What is registered now.
     pub fn summary(&self) -> Summary {
         Summary {
-            scripts: self.scripts.len() + self.command_scripts.len(),
-            hooks: self.scripts.iter().map(|entry| entry.hooks.len()).sum(),
+            scripts: self.script_count() as usize,
+            // A player script has the one hook this tree raises.
+            hooks: self.scripts.iter().map(|entry| entry.hooks.len()).sum::<usize>() + self.player_scripts.len(),
         }
     }
 
@@ -248,7 +312,7 @@ impl ScriptMgr {
 
     /// How many scripts are registered (`ScriptMgr::GetScriptCount`, `ScriptMgr.h:123`).
     pub fn script_count(&self) -> u32 {
-        (self.scripts.len() + self.command_scripts.len()) as u32
+        (self.scripts.len() + self.command_scripts.len() + self.player_scripts.len()) as u32
     }
 
     /// The world is started (`ScriptMgr::OnStartup`, `WorldScript.cpp:62`).

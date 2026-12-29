@@ -119,7 +119,7 @@ Binding on the design work:
       `Player::RegenerateAll`): pips summed, capped, applied over the time passed with the part below a
       whole point carried; natural health regeneration starts 5 seconds after health was last lost and
       climbs one pip every 2 seconds to 7, only while the other pips come to +0 or better and the body is
-      below full. No effect gives pips yet;
+      below full. The body's effects give the other pips (step 3);
    5. **done:** what the client is told (`Agent::vitals_load_frames`, `Agent::take_vitals_update`,
       `docs/port/09-parity-audit.md` rows `0x009F` and `0x00A2`): at the load, retail's reset pair
       41 = 1 and 42 = 1 after the skill bar, morale (`0x009C`) directly after it, then 41, 43, 42 in retail's order, after the attributes and
@@ -141,7 +141,28 @@ Binding on the design work:
    (`docs/decisions/0021-account-security-is-the-database.md`); by the command table's rows all four need
    level 2, a game master. Seen on a client (owner, 2026-12-03): the commands answer in game; the
    bars did not move then, before step 5. With step 5 the bars are told; that is not yet seen.
-3. Then, each on its own: whatever the owner names next. The research for later subjects is already
+3. **The effects on a body: conditions first** (owner, 2026-12-28: the simulation is to support
+   conditions, hexes, enchantments and the other status effects). Everything lasting on a body is one
+   thing, an effect: AzerothCore's `Aura`, held in a list by the body (`game/src/Skills/Effects.rs`,
+   `Unit::effects`). What the list comes to - pips, maximum health, speed, the status word - is worked out
+   from it and never set by hand. What an effect changes is read from the skill's own file, so the
+   amounts are the flavor's.
+   1. **done:** the list and its time, run in each player's update before regeneration
+      (AzerothCore's `Unit::_UpdateSpells`). The same skill from the same caster renews its time; from
+      another caster it is a second effect that counts once;
+   2. **done:** the ten conditions. What works: the degeneration of Bleeding, Burning, Poison and
+      Disease, summed and capped; Deep Wound's maximum health; Crippled's speed. All ten are timed and
+      shown. What waits for its own subject: Blind's misses, Dazed's casting, Weakness's damage and
+      attributes, Cracked Armor's armor, Deep Wound's healing, Disease's spreading, and that Bleeding,
+      Poison and Disease only take hold of a fleshy body (every player is one);
+   3. **done:** what the client is told (`docs/port/09-parity-audit.md`, "The effects on a body");
+   4. **done:** the `effect` and `effect remove` commands (AzerothCore's `aura` and `unaura`), to put a skill's effect on yourself and take
+      it off (`scripts/src/Commands/cs_misc.rs`). A skill that is not a condition is refused;
+   5. next: hexes and enchantments that only change health regeneration or speed.
+
+   Proven by tests. **Not yet seen on a client.** An effect does not outlive the map: a body is made new
+   at each load. Degeneration can bring health to 0, and nothing happens there until death is built.
+4. Then, each on its own: whatever the owner names next. The research for later subjects is already
    gathered and is read, not adopted: `docs/port/29-mechanics-inventory.md`,
    `docs/port/32-world-inventory.md`, `docs/port/30-skill-census.md`, `docs/port/28-skill-system.md`,
    `docs/port/33-isle-of-the-nameless.md`, and agent visibility in

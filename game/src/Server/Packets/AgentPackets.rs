@@ -40,6 +40,20 @@ pub const WORLD_REMOVE_AGENT: u16 = 0x0021;
 /// `GAME_SMSG_AGENT_UPDATE_POSITION` (`0x002C`): where an agent is, sent to everyone else.
 pub const AGENT_UPDATE_POSITION: u16 = 0x002C;
 
+/// `GAME_SMSG_AGENT_UPDATE_SPEED_BASE` (`0x0027`): how fast an agent runs, in game units per second.
+pub const AGENT_UPDATE_SPEED_BASE: u16 = 0x0027;
+/// `GAME_SMSG_EFFECT_APPLIED` (`0x0042`): a timed effect is on the player.
+pub const EFFECT_APPLIED: u16 = 0x0042;
+/// `GAME_SMSG_EFFECT_RENEWED` (`0x0043`): a timed effect starts its time again.
+pub const EFFECT_RENEWED: u16 = 0x0043;
+/// `GAME_SMSG_EFFECT_REMOVED` (`0x0044`): a timed effect is over.
+pub const EFFECT_REMOVED: u16 = 0x0044;
+
+/// The property that puts an effect's mark on an agent; the value is the mark
+/// (`recordings/client/feature/isle/students.jsonl`; `Skills/Effects.rs` has the marks).
+pub const AGENT_PROPERTY_MARK_ON: u32 = 6;
+/// The property that takes the mark off.
+pub const AGENT_PROPERTY_MARK_OFF: u32 = 7;
 /// The property an agent's energy is reported through.
 ///
 /// Evidence: `ASURA`'s `agent.rs`, which records GWPS's own numbers: energy 41, health 42,
@@ -352,6 +366,54 @@ pub fn agent_update_effects(agent: u32, effects: u32) -> (u16, Vec<u8>) {
     (AGENT_UPDATE_EFFECTS, frame(AGENT_UPDATE_EFFECTS, &body))
 }
 
+/// `GAME_SMSG_AGENT_UPDATE_SPEED_BASE` (`0x0027`): 10 bytes - the agent and its running speed.
+///
+/// Retail sends 144 for a player with Crippled and 288 when it ends
+/// (`recordings/client/feature/isle/students.jsonl`;
+/// `docs/evidence/recordings-2026-12-02/isle-conditions-torches-death.md`).
+pub fn agent_update_speed_base(agent: u32, speed: f32) -> Vec<u8> {
+    let mut body = Vec::with_capacity(8);
+    body.extend_from_slice(&agent.to_le_bytes());
+    body.extend_from_slice(&speed.to_le_bytes());
+    frame(AGENT_UPDATE_SPEED_BASE, &body)
+}
+
+/// `GAME_SMSG_EFFECT_APPLIED` (`0x0042`): 20 bytes - the agent, the skill, the rank it was cast at, the
+/// number the effect is known by, and its seconds as a float.
+///
+/// `recordings/client/feature/isle/students.jsonl`, the ten students' conditions; the fields are read in
+/// `docs/port/28-skill-system.md`. Retail sends it to the player the effect is on, and to nobody else.
+pub fn effect_applied(agent: u32, skill: u16, rank: u32, effect_id: u32, seconds: f32) -> Vec<u8> {
+    let mut body = Vec::with_capacity(18);
+    body.extend_from_slice(&agent.to_le_bytes());
+    body.extend_from_slice(&skill.to_le_bytes());
+    body.extend_from_slice(&rank.to_le_bytes());
+    body.extend_from_slice(&effect_id.to_le_bytes());
+    body.extend_from_slice(&seconds.to_le_bytes());
+    frame(EFFECT_APPLIED, &body)
+}
+
+/// `GAME_SMSG_EFFECT_RENEWED` (`0x0043`): 18 bytes - the agent, the rank, the effect's number, and its
+/// seconds from now (`recordings/client/feature/isle/students.jsonl`: every 3,000 ms beside a student).
+pub fn effect_renewed(agent: u32, rank: u32, effect_id: u32, seconds: f32) -> Vec<u8> {
+    let mut body = Vec::with_capacity(16);
+    body.extend_from_slice(&agent.to_le_bytes());
+    body.extend_from_slice(&rank.to_le_bytes());
+    body.extend_from_slice(&effect_id.to_le_bytes());
+    body.extend_from_slice(&seconds.to_le_bytes());
+    frame(EFFECT_RENEWED, &body)
+}
+
+/// `GAME_SMSG_EFFECT_REMOVED` (`0x0044`): 10 bytes - the agent and the effect's number
+/// (`recordings/client/feature/isle/students.jsonl`). Retail sends one for every effect
+/// that ends, by its time or otherwise.
+pub fn effect_removed(agent: u32, effect_id: u32) -> Vec<u8> {
+    let mut body = Vec::with_capacity(8);
+    body.extend_from_slice(&agent.to_le_bytes());
+    body.extend_from_slice(&effect_id.to_le_bytes());
+    frame(EFFECT_REMOVED, &body)
+}
+
 /// `GAME_SMSG_WORLD_REMOVE_AGENT` (`0x0021`): six bytes - the header and the agent.
 ///
 /// `research/OpenTyria/code/OpenTyria/msgdefs.c:1968-1971` and `:5418`; `research/Rurik/schema/overrides.json`,
@@ -416,6 +478,21 @@ mod tests {
         assert_eq!(&frame[2..6], &0x2Bu32.to_le_bytes(), "the property");
         assert_eq!(&frame[6..10], &1u32.to_le_bytes(), "the agent");
         assert_eq!(&frame[10..14], &0.5f32.to_le_bytes());
+    }
+
+    /// The table's sizes: 20, 18, 10 and 10 bytes.
+    #[test]
+    fn the_effect_messages_are_the_table_s_own_sizes() {
+        assert_eq!(
+            effect_applied(7, 478, 0, 5, 8.0),
+            [0x42, 0, 7, 0, 0, 0, 0xDE, 0x01, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0x41]
+        );
+        assert_eq!(
+            effect_renewed(7, 0, 5, 8.0),
+            [0x43, 0, 7, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0x41]
+        );
+        assert_eq!(effect_removed(7, 5), [0x44, 0, 7, 0, 0, 0, 5, 0, 0, 0]);
+        assert_eq!(agent_update_speed_base(7, 144.0), [0x27, 0, 7, 0, 0, 0, 0, 0, 0x10, 0x43]);
     }
 
     #[test]

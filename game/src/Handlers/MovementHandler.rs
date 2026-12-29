@@ -15,10 +15,17 @@
 
 use common::logging::LogLevel;
 
+use crate::movement::walk_recorder::Decision;
 use crate::server::packets::agent_packets;
 use crate::server::world_session::{Connection, WorldSession};
 
 impl WorldSession {
+    /// Write down what the path system was asked and answered, when `/debug walk` is recording.
+    fn record_decision(&self, state: &mut Connection, decision: &Decision) {
+        let map_id = state.map_id() as i32;
+        self.record_walk(state, |recording, _| recording.decision(self.world.graphs(), map_id, decision));
+    }
+
     /// `GAME_CMSG_MOVE_TO_COORD` (`0x803E`): the agent is asked to walk to a point.
     ///
     /// `ASURA/crates/asura-world/src/agent.rs:710` (`handle_move_to_coord`), ported whole: the finder
@@ -53,12 +60,20 @@ impl WorldSession {
             y: destination.1,
             plane,
         };
-        let Some((agent_id, from, planes)) = self.with_agent(state, |agent| {
-            (agent.agent_id, agent.here(), agent.plane)
+        let Some((agent_id, from, cell)) = self.with_agent(state, |agent| {
+            (agent.agent_id, agent.here(), agent.motion.cell)
         }) else {
             return;
         };
         let walked = self.world.graphs().walk(state.map_id() as i32, from, to);
+        self.record_decision(state, &Decision {
+            asked: "click",
+            body: from,
+            cell,
+            client: to,
+            heading: None,
+            answer: &walked,
+        });
         match walked {
             crate::terrain::Walk::Found(waypoints) => {
                 let waypoints = crate::agents::densify(waypoints, from, crate::agents::LIVE_CADENCE_STEP);
@@ -94,12 +109,11 @@ impl WorldSession {
                 }
             }
             crate::terrain::Walk::NoPath | crate::terrain::Walk::NoGraph => {
-                self.with_agent(state, |agent| agent.cancel_movement());
                 self.say(
                     LogLevel::Debug,
                     format!(
-                        "Gameplay connection from {peer}: agent {agent_id} cannot walk from ({:.1}, {:.1}) plane {} to ({:.1}, {:.1}) plane {plane}: standing still, and nothing is sent.",
-                        from.x, from.y, planes, destination.0, destination.1
+                        "Gameplay connection from {peer}: agent {agent_id} cannot walk from ({:.1}, {:.1}) plane {} to ({:.1}, {:.1}) plane {plane}: nothing is sent, and the walk it is in goes on.",
+                        from.x, from.y, from.plane, destination.0, destination.1
                     ),
                 );
             }
@@ -108,11 +122,11 @@ impl WorldSession {
 
     /// `GAME_CMSG_POSITION_UPDATE` (`0x803D`): where the client is, and the offset it is walking in.
     ///
-    /// `ASURA/crates/asura-world/src/agent.rs:887` (`handle_position_update`), ported whole: the report
-    /// is adopted under its elapsed-time budget, a manual walk follows the offset through the map's
-    /// connected cells (`walk_direction`), and the answer is the direction, the movement type and the
-    /// destination - the live capture's own order (`agent.rs:1000-1029`). A report that is not finite,
-    /// or whose type is outside 1-8, is dropped exactly as it is there (`agent.rs:923-929`).
+    /// The report chooses where the body walks to, and never where it is (`Agents/mod.rs`): the answer is
+    /// the direction, the movement type and the destination, the live capture's own order
+    /// (`ASURA/crates/asura-world/src/agent.rs:1000-1029`), with the destination retail's
+    /// (`PathGraphs::walk_report`). A report that is not finite, or whose type is outside 1-8, is dropped
+    /// (`agent.rs:923-929`).
     pub(crate) fn answer_position_update(
         &self,
         state: &mut Connection,
@@ -147,44 +161,59 @@ impl WorldSession {
         {
             return;
         }
-        let now = std::time::Instant::now();
-        let map_id = state.map_id();
-        let Some((adopted, walk_was_running, reply)) = self.with_agent(state, |agent| {
-            let walk_was_running = 0.0 < agent.motion.speed;
-            let adopted = agent.adopt_report(position, plane, now);
-            let reply = if adopted != crate::agents::Adopted::Refused {
-                let from = agent.here();
-                let walked = self.world.graphs().walk_direction(
-                    map_id as i32,
-                    from,
-                    offset,
-                    crate::terrain::pathfind::directional::DirectionalSettings::default(),
-                );
-                let waypoints = match walked {
-                    crate::terrain::Walk::Found(waypoints) => waypoints,
-                    crate::terrain::Walk::NoPath | crate::terrain::Walk::NoGraph => Vec::new(),
-                };
-                let norm = (offset.0 * offset.0 + offset.1 * offset.1).sqrt();
-                let direction = if norm > 0.0 {
-                    (offset.0 / norm, offset.1 / norm)
-                } else {
-                    (0.0, 0.0)
-                };
-                agent.begin_manual_walk(waypoints, direction, move_type)
-            } else {
-                Vec::new()
+        let map_id = state.map_id() as i32;
+        let report = crate::terrain::Pos {
+            x: position.0,
+            y: position.1,
+            plane,
+        };
+        let Some((body, cell, walked, reply)) = self.with_agent(state, |agent| {
+            let (body, cell) = (agent.here(), agent.motion.cell);
+            let walked = self.world.graphs().walk_report(
+                map_id,
+                body,
+                agent.motion.cell,
+                report,
+                offset,
+                crate::terrain::pathfind::directional::DirectionalSettings::default(),
+            );
+            let reply = match &walked {
+                crate::terrain::Walk::Found(points) => {
+                    agent.begin_manual_walk(points.clone(), offset, move_type)
+                }
+                crate::terrain::Walk::NoPath => Vec::new(),
+                crate::terrain::Walk::NoGraph => {
+                    agent.place(report);
+                    Vec::new()
+                }
             };
-            (adopted, walk_was_running, reply)
+            (body, cell, walked, reply)
         }) else {
             return;
         };
+        self.record_decision(state, &Decision {
+            asked: "report",
+            body,
+            cell,
+            client: report,
+            heading: Some(offset),
+            answer: &walked,
+        });
         let reply: Vec<Vec<u8>> = reply.into_iter().map(|(_, frame)| frame).collect();
         self.say(
             LogLevel::Debug,
             format!(
-                "Gameplay connection from {peer}: a position report ({:.1}, {:.1}) plane {plane}: {adopted:?}, server walk running={walk_was_running}, {} message(s) answered.",
+                "Gameplay connection from {peer}: a position report ({:.1}, {:.1}) plane {plane}, the body at ({:.1}, {:.1}) plane {}: {}, {} message(s) answered.",
                 position.0,
                 position.1,
+                body.x,
+                body.y,
+                body.plane,
+                match walked {
+                    crate::terrain::Walk::Found(points) => format!("{} point(s)", points.len()),
+                    crate::terrain::Walk::NoPath => "no way from there".to_string(),
+                    crate::terrain::Walk::NoGraph => "the map has no graph".to_string(),
+                },
                 reply.len()
             ),
         );
@@ -245,12 +274,11 @@ impl WorldSession {
 
     /// `GAME_CMSG_LAST_POS_BEFORE_MOVE_CANCELED` (`0x8047`): the stopping point a cancel carries.
     ///
-    /// `ASURA/crates/asura-world/src/agent.rs:1117` (`handle_last_position`), ported whole: a
-    /// correction within the world's `MaxAllowedCorrection` and on the same plane is taken, and the
-    /// answer is the movement type 9 followed by a destination at that point; a refused correction
-    /// sends **nothing at all**, because the only position it could name is the server's own stale
-    /// guess, and the client obeys that message - measured live as one refusal ordering a client 196.7
-    /// units backwards (`agent.rs:1108-1116`). The server's own copy stops walking either way.
+    /// The answer is the movement type 9 and the way to that point, whatever the distance: retail's
+    /// answer to 47 of the 51 stops of the movement, isle, ground and throttle recordings
+    /// (`recordings/client/feature/`), the body being behind the client at every one. ASURA put its own
+    /// copy on the point, and answered nothing past a distance (`agent.rs:1117`); the client's copy was
+    /// then still walking.
     pub(crate) fn answer_last_position(
         &self,
         state: &mut Connection,
@@ -273,40 +301,60 @@ impl WorldSession {
             f32::from_le_bytes([body[4], body[5], body[6], body[7]]),
         );
         let plane = u32::from_le_bytes([body[8], body[9], body[10], body[11]]) as u16;
-        let ceiling = self.world.settings().max_allowed_correction;
-        let Some((taken, reply)) = self.with_agent(state, |agent| {
-            let taken = agent.adopt_correction(position, plane, ceiling);
-            let reply = if taken {
-                agent.stop_manual_walk()
-            } else {
-                agent.stand_still();
-                Vec::new()
+        if !position.0.is_finite() || !position.1.is_finite() {
+            state.portal.last_step = None;
+            return;
+        }
+        let map_id = state.map_id() as i32;
+        let stop = crate::terrain::Pos {
+            x: position.0,
+            y: position.1,
+            plane,
+        };
+        let Some((body, cell, walked, reply)) = self.with_agent(state, |agent| {
+            let (body, cell) = (agent.here(), agent.motion.cell);
+            let walked = self.world.graphs().walk_to_stop(
+                map_id,
+                body,
+                agent.motion.cell,
+                stop,
+                crate::terrain::pathfind::directional::DirectionalSettings::default(),
+            );
+            let reply = match &walked {
+                crate::terrain::Walk::Found(points) => agent.stop_manual_walk(points.clone()),
+                crate::terrain::Walk::NoPath => Vec::new(),
+                crate::terrain::Walk::NoGraph => {
+                    agent.place(stop);
+                    Vec::new()
+                }
             };
-            (taken, reply)
+            (body, cell, walked, reply)
         }) else {
             return;
         };
+        self.record_decision(state, &Decision {
+            asked: "stop",
+            body,
+            cell,
+            client: stop,
+            heading: None,
+            answer: &walked,
+        });
         self.say(
             LogLevel::Debug,
             format!(
-                "Gameplay connection from {peer}: a stopping point ({:.1}, {:.1}) plane {plane} against a ceiling of {ceiling:.1}: {}.",
+                "Gameplay connection from {peer}: a stopping point ({:.1}, {:.1}) plane {plane}, the body at ({:.1}, {:.1}) plane {}: {} message(s) answered.",
                 position.0,
                 position.1,
-                if taken {
-                    "taken - type 9 and a destination at that point"
-                } else {
-                    "refused - the agent stops and nothing is sent"
-                }
+                body.x,
+                body.y,
+                body.plane,
+                reply.len()
             ),
         );
-        // A correction the server accepted is a movement the reports lagged behind; it crosses a
-        // doorway the same way a walk does (`ASURA/crates/asura-world/src/agent.rs:1175-1179`). A point
-        // that is not finite leaves no segment at all.
-        if position.0.is_finite() && position.1.is_finite() {
-            state.record_portal_step(position);
-        } else {
-            state.portal.last_step = None;
-        }
+        // The client's own step to the point crosses a doorway the same way a walk does
+        // (`ASURA/crates/asura-world/src/agent.rs:1175-1179`).
+        state.record_portal_step(position);
         if !reply.is_empty() {
             let reply: Vec<Vec<u8>> = reply.into_iter().map(|(_, frame)| frame).collect();
             if let Some(copy) = self.my_copy(state)

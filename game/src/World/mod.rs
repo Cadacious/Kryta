@@ -124,6 +124,8 @@ pub struct World {
     /// The health, energy and hard mode rules every body runs by, read from the world pack
     /// (`game/Globals/ObjectMgr.rs`, `docs/decisions/0020-mechanic-rules-are-the-flavors.md`).
     body_rules: crate::globals::object_mgr::BodyRules,
+    /// Every skill, read from the world pack's `skills/` (AzerothCore's `sSpellMgr`).
+    skills: crate::skills::Catalog,
     /// Where a character may stand on entry, per map (R13).
     spawns: Vec<crate::maps::MapSpawn>,
     /// Where a portal crossing puts a character, per destination and source map (R21).
@@ -157,6 +159,8 @@ pub struct World {
     /// reference's `WorldUpdateTimer` arrangement - the program's loop says how much time passed and
     /// this decides whether a thing that does not run every tick is due (`World.cpp:1131`).
     sweep_elapsed: Mutex<std::time::Duration>,
+    /// The walks being written down for `/debug walk`.
+    walks: crate::movement::walk_recorder::WalkRecordings,
     /// Why the world was asked to stop, once it was: the reference's `World::m_stopEvent` and
     /// `World::GetExitCode()` (`World.cpp`, `World.h`). `None` until something asks.
     stop: std::sync::atomic::AtomicU8,
@@ -257,6 +261,35 @@ impl World {
         &self.body_rules
     }
 
+    /// Read every skill from the world pack's `skills/` folder, and report how many
+    /// (`docs/decisions/0019-a-skill-is-a-folder.md`).
+    ///
+    /// AzerothCore: `sSpellMgr->LoadSpellInfoStore()`, in the same `SetInitialWorldSettings` pass. A file
+    /// that does not read stops the world, and so does a condition whose effect cannot be worked out.
+    pub fn load_skills(&mut self, world_pack: impl AsRef<std::path::Path>, log: &Log) -> Result<(), String> {
+        let root = world_pack.as_ref().join("skills");
+        self.skills = crate::skills::Catalog::load(&root)
+            .map_err(|error| error.to_string())
+            .and_then(|skills| {
+                for skill in skills.iter().filter(|skill| skill.client.skill_type == crate::skills::effects::CONDITION_TYPE) {
+                    crate::skills::ActiveEffect::new(skill, 0, 0)?;
+                }
+                Ok(skills)
+            })
+            .inspect_err(|error| log.out(LogLevel::Error, "server.worldserver", error))?;
+        log.out(
+            LogLevel::Info,
+            "server.worldserver",
+            format!("Loaded {} skill(s) from {}.", self.skills.len(), root.display()),
+        );
+        Ok(())
+    }
+
+    /// Every skill of this world.
+    pub fn skills(&self) -> &crate::skills::Catalog {
+        &self.skills
+    }
+
     /// Vanilla titles available to each load in this world.
     pub fn titles(&self) -> &crate::characters::titles::VanillaTitles {
         &self.titles
@@ -272,6 +305,7 @@ impl World {
             creation: crate::creation::Tables::default(),
             titles: crate::characters::titles::VanillaTitles::default(),
             body_rules: crate::globals::object_mgr::BodyRules::default(),
+            skills: crate::skills::Catalog::default(),
             spawns: Vec::new(),
             arrivals: Vec::new(),
             settings: world_config::WorldConfig::default(),
@@ -283,6 +317,7 @@ impl World {
             logins: crate::accounts::logins::AccountLogins::new(),
             scripts: Arc::new(Mutex::new(crate::scripting::ScriptMgr::new())),
             sweep_elapsed: Mutex::new(std::time::Duration::ZERO),
+            walks: Default::default(),
             stop: std::sync::atomic::AtomicU8::new(NO_STOP),
         }
     }
@@ -427,6 +462,11 @@ impl World {
     /// walk afterwards is answered from them.
     pub fn set_graphs(&mut self, graphs: crate::terrain::pathfind::PathGraphs) {
         self.graphs = std::sync::Arc::new(graphs);
+    }
+
+    /// The walks being written down for `/debug walk` (`game/Movement/WalkRecorder.rs`).
+    pub fn walks(&self) -> &crate::movement::walk_recorder::WalkRecordings {
+        &self.walks
     }
 
     /// The login each account is being served for (`game/Accounts/Logins.rs`).

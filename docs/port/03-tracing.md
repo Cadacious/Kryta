@@ -137,6 +137,37 @@ A gameplay connection is not a login, so it says different things. The auth prog
 | `... names world W, which is not in the world list; closing it` | the client named a world this program never offered - a stale client, or a world removed from `data/realms.json` and the `realmlist` table |
 | `... ended inside its version message` / `... 0x... is not a gameplay connection` | the connection broke before its 64 bytes, or the bytes are not the message |
 
+## What players type: `Chat.log`
+
+With `ChatLog.Enable` on, as the Vanilla flavor ships it, `Chat.log` in `LogsDir` holds every chat line and
+command, each with its time and logger. It is kept across restarts and holds character names and what they said.
+
+| logger | line |
+|---|---|
+| `chat.say`, `chat.party`, `chat.channel` | what a player said on All, Team and Trade (AzerothCore's `chat_log.cpp`; `scripts/src/World/chat_log.rs`) |
+| `chat.command` | a command as it was typed, whether or not it is taken |
+| `chat.system` | what the server answered |
+| `commands.gm` | a command that ran for an account above a player: who, where, on which map |
+
+A command with no `chat.command` line never reached the world. One with a `chat.system` line after it was
+answered, so an empty screen is the client's side.
+
+## One player's walk: `/debug walk`
+
+A game master (level 2) types, in game:
+
+| command | does |
+|---|---|
+| `/debug walk start` | starts a file, `walk-<date>_<time>.jsonl` in `LogsDir` |
+| `/debug walk mark "text"` | writes the text at this moment and place |
+| `/debug walk stop` | ends the file, and says what it counted: movements asked for, those with no way found, points off the ground, and the farthest the client was from the server's body |
+
+The file holds, in order: the movement messages of both sides, every decision of the path system with all it
+was made from (so it can be made again), and the server's own body after each tick and answer. It goes on
+through map changes. Its rows are described in `game/src/Movement/WalkRecorder.rs`. It names no character,
+account or address. **Not in it:** where the client draws the character between its own messages, which only
+the client knows (`docs/port/20-open-issues.md`, 70).
+
 ## The world's side of a gameplay connection
 
 The login program's own lines are above; these are the world's, and they are what says how far a

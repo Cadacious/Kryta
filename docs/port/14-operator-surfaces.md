@@ -49,8 +49,8 @@ to it (`docs/port/05-tooling.md`). Account and character routes still use the pa
 repositories; their APIs, session invalidation and targeted disconnect remain to be implemented.
 
 - `World::load_commands` builds AzerothCore's command tree (`game/src/Chat/ChatCommands/ChatCommand.rs`)
-  at start-up from the command scripts of `scripts/src/Commands/` (`cs_misc`: `commands`, `help`,
-  `stuck`; `cs_modify`: `modify health`, `modify health max`, `modify energy`, `modify energy max`; `cs_server`: `server info`, `exit`, `restart`;
+  at start-up from the command scripts of `scripts/src/Commands/` (`cs_debug`: `debug walk`; `cs_misc`: `effect`, `effect remove`,
+  `commands`, `help`, `stuck`; `cs_modify`: `modify health`, `modify health max`, `modify energy`, `modify energy max`; `cs_server`: `server info`, `exit`, `restart`;
   `cs_tele`: `tp`, `teleport`, `maps`) with `config/flavors/Vanilla/Server/commands.json` laid over it.
   Every caller - the chat line after `/`, the console, the control endpoint - runs a command line
   through that tree with a `ChatHandler` (`game/src/Chat/Chat.rs`), the console and the endpoint as

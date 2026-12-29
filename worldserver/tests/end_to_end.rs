@@ -1613,8 +1613,15 @@ fn a_reconnect_to_an_explorable_resumes_where_the_character_left() {
             "an explorable with no saved position stands on its own first point: {entry:?} against {own_point:?}"
         );
 
-        // Where the client says it is: a correction the server takes, 120 units away and on the same
-        // plane (`GAME_CMSG_LAST_POS_BEFORE_MOVE_CANCELED`, `0x8047`, ported from `agent.rs:1117`).
+        // The clock runs once the load is over, and only the clock moves the body.
+        let mut ask = vec![0x90, 0x80];
+        ask.extend_from_slice(&[0u8; 17]);
+        sending.apply(&mut ask);
+        stream.write_all(&ask).expect("the players ask");
+        read_frames(&mut stream, &mut reading, 0x018E, 1);
+
+        // Where the client stopped: 120 units away on each axis and on the same plane
+        // (`GAME_CMSG_LAST_POS_BEFORE_MOVE_CANCELED`, `0x8047`).
         let reported = (entry.0 as f32 + 120.0, entry.1 as f32 + 120.0);
         let mut position = vec![0u8; 14];
         position[0..2].copy_from_slice(&0x8047u16.to_le_bytes());
@@ -1626,8 +1633,10 @@ fn a_reconnect_to_an_explorable_resumes_where_the_character_left() {
         assert_eq!(
             answered.last().map(|(header, _)| *header),
             Some(0x0029),
-            "a taken correction is answered with a destination at that point"
+            "a stop is answered with a destination at that point"
         );
+        // 170 units at 288 a second.
+        std::thread::sleep(Duration::from_secs(1));
 
         // The connection ends: the world saves where the character stood (R14).
         drop(stream);

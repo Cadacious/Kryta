@@ -5,12 +5,13 @@
 //! What is here: a player's own agent - where it stands, which way it faces, and the walk it is in -
 //! and its health and energy (`Unit.rs`, AzerothCore's `Entities/Unit/Unit`).
 //! It is the working implementation's `AgentState`, ported whole: `ASURA/crates/asura-world/src/agent.rs:89`
-//! for the state, `:111` for the walk, `:339` for the position report, `:390` for a correction, and
-//! `:293` for a tick. Every field and every branch is that file's; the citations are above each one.
+//! for the state, `:111` for the walk and `:293` for a tick.
 //!
-//! The three numbers it runs by are the working implementation's too: `POSITION_UPDATE_TOLERANCE`
-//! (`agent.rs:59`), `POSITION_UPDATE_MAX_ELAPSED_MS` (`agent.rs:63`) and the correction ceiling, which
-//! is its setting `config/Server/movement.json` (`max_allowed_correction`).
+//! **A client's report never moves the body.** The client keeps a second copy of its own character that
+//! moves only by this server's orders and ticks, and this body is that copy: retail's server keeps it so,
+//! to 0.3 units at 39 of the 40 plane edges of `recordings/client/feature/isle/arrive-and-tour.jsonl`
+//! (the other is the map load). ASURA takes the reported position as its own (`agent.rs:339`, `:390`);
+//! the body then ran ahead of the client's copy and announced a bridge the copy had not reached.
 
 #[path = "Entry.rs"]
 pub mod entry;
@@ -24,31 +25,13 @@ pub(crate) use player::Player;
 pub mod unit;
 pub use unit::{Unit, UnitChanges};
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crate::globals::object_mgr::BodyRules;
 use crate::server::packets::agent_packets;
+use crate::skills::effects::{ActiveEffect, Refresh};
+use crate::skills::Skill;
 use crate::terrain::pathfind::{Pos, Waypoint};
-
-/// How far over its speed budget a client's position report may travel, in game units
-/// (`ASURA/crates/asura-world/src/agent.rs:59`).
-pub const POSITION_UPDATE_TOLERANCE: f32 = 50.0;
-
-/// The longest gap between two reports that still counts as elapsed time; a longer one is measured at
-/// this, because a client that was not moving cannot have travelled further
-/// (`ASURA/crates/asura-world/src/agent.rs:63`).
-pub const POSITION_UPDATE_MAX_ELAPSED_MS: u32 = 2_000;
-
-/// What the agent's state did with a position the client reported.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Adopted {
-    /// The report was within its budget and is now the server's own copy.
-    Accepted,
-    /// The report was farther than its budget and was walked back to the budget's edge.
-    Clamped,
-    /// The report changed the plane and was farther than the budget: refused outright.
-    Refused,
-}
 
 /// One agent's body: where it is, and the walk it is in.
 ///
@@ -64,10 +47,10 @@ pub struct Agent {
     /// Which way it faces while it is not walking, as the unit vector the world announced when it
     /// created the agent. The spawn point's angle lands here.
     pub facing: (f32, f32),
-    /// When it last reported where it was, for the budget below.
-    pub last_report: Option<Instant>,
-    /// Its walking speed, which is what the budget is computed from.
+    /// Its walking speed.
     pub speed_base: f32,
+    /// Its walking speed with nothing slowing it.
+    full_speed: f32,
     /// The walk in progress, if any.
     pub motion: Motion,
     /// Last announced movement type: 1 forward, 4 backward, 7/8 strafe, 9 stopped.
@@ -78,6 +61,25 @@ pub struct Agent {
     pub move_direction: (f32, f32),
     /// Its health and energy (`Agents/Unit.rs`, AzerothCore's `Unit`).
     pub unit: Unit,
+    /// What its effects have to tell the clients, until the next update takes it.
+    effect_update: EffectUpdate,
+}
+
+/// What a change of a body's effects tells: AzerothCore's `AuraApplication::ClientUpdate`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct EffectUpdate {
+    /// For the player whose body it is.
+    pub own: Vec<Vec<u8>>,
+    /// For everyone else in the copy: the marks, the status word and the speed, without the effect
+    /// itself. Retail names an effect (`0x0042`) to the player it is on and to nobody else.
+    pub others: Vec<Vec<u8>>,
+}
+
+impl EffectUpdate {
+    fn push_both(&mut self, frame: Vec<u8>) {
+        self.others.push(frame.clone());
+        self.own.push(frame);
+    }
 }
 
 /// The walk an agent is in: one segment being walked, and the waypoints after it.
@@ -96,6 +98,26 @@ pub struct Motion {
     pub direction: (f32, f32),
     /// Zero when the agent is standing still.
     pub speed: f32,
+    /// The heading a held key walks, as the client's offset. At the end of its points the walk goes on
+    /// along it; a click has none.
+    pub heading: Option<(f32, f32)>,
+    /// The cell `destination` is in, as its waypoint names it.
+    pub destination_cell: u32,
+    /// The cell the body arrived in, while it stands on that point. A point on a plane's edge is in two.
+    pub cell: Option<u32>,
+}
+
+/// One piece of a tick: the time up to a point the body reached, and the order that follows it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Leg {
+    /// How much of the tick it took.
+    pub ms: u32,
+    /// Where the body was, and where it is after it.
+    pub from: (f32, f32),
+    /// See `from`.
+    pub to: (f32, f32),
+    /// The next point, and the plane the body starts to it from.
+    pub order: Option<(Waypoint, u16)>,
 }
 
 impl Agent {
@@ -114,14 +136,128 @@ impl Agent {
             position,
             plane,
             facing,
-            last_report: None,
             speed_base,
+            full_speed: speed_base,
             motion: Motion::default(),
             move_type: 1,
             move_speed: 1.0,
             move_direction: (0.0, 0.0),
             unit: Unit::default(),
+            effect_update: EffectUpdate::default(),
         }
+    }
+
+    /// Put a skill's effect on this body, or renew the one it has from the same caster:
+    /// AzerothCore's `Aura::TryRefreshStackOrCreate` (`SpellAuras.cpp`). An error is a skill that cannot
+    /// be an effect, and changes nothing.
+    ///
+    /// The messages are retail's, in retail's order: `0x0042`, the mark (property 6) unless another
+    /// effect already shows it, the status word `0x00F1` if it changed, then the speed `0x0027`; a
+    /// second of the same condition is `0x0042` alone, and a renewal `0x0043` alone. Maximum health (42)
+    /// and the health rate (44) follow from [`Agent::take_vitals_update`]
+    /// (`recordings/client/feature/isle/students.jsonl`, and 28 other live recordings:
+    /// `docs/port/09-parity-audit.md`, "The effects on a body").
+    pub fn add_effect(&mut self, skill: &Skill, caster: u32, rank: u32) -> Result<(), String> {
+        let effect = ActiveEffect::new(skill, caster, rank)?;
+        let wire_skill = u16::try_from(effect.skill_id)
+            .map_err(|_| format!("skill {} does not fit the message", effect.skill_id))?;
+        let seconds = effect.duration.as_secs_f32();
+        match self.unit.refresh_effect(&effect) {
+            Refresh::Kept => {}
+            Refresh::Renewed { effect_id } => self.effect_update.own.push(agent_packets::effect_renewed(
+                self.agent_id,
+                rank,
+                effect_id,
+                seconds,
+            )),
+            Refresh::New => {
+                let word = self.unit.effects().status_word();
+                let mark = effect.mark().filter(|mark| !self.unit.effects().shows(*mark));
+                let effect_id = self.unit.insert_effect(effect);
+                self.effect_update.own.push(agent_packets::effect_applied(
+                    self.agent_id,
+                    wire_skill,
+                    rank,
+                    effect_id,
+                    seconds,
+                ));
+                if let Some(mark) = mark {
+                    self.effect_update.push_both(agent_packets::agent_property_update_int(
+                        agent_packets::AGENT_PROPERTY_MARK_ON,
+                        self.agent_id,
+                        mark,
+                    ));
+                }
+                self.tell_status_and_speed(word);
+            }
+        }
+        Ok(())
+    }
+
+    /// Take every effect of one skill off this body, whoever put it there
+    /// (`Unit::RemoveAurasDueToSpell`).
+    pub fn remove_effects_of(&mut self, skill_id: u32) {
+        self.remove_effects_where(|effect| effect.skill_id == skill_id);
+    }
+
+    /// Take every effect off this body (`Unit::RemoveAllAuras`).
+    pub fn remove_all_effects(&mut self) {
+        self.remove_effects_where(|_| true);
+    }
+
+    fn remove_effects_where(&mut self, which: impl Fn(&ActiveEffect) -> bool) {
+        let gone: Vec<u32> =
+            self.unit.effects().iter().filter(|effect| which(effect)).map(|effect| effect.effect_id).collect();
+        for effect_id in gone {
+            self.remove_effect(effect_id);
+        }
+    }
+
+    /// Run the effects' time and take off those that are over (`Unit::_UpdateSpells`, `Unit.cpp`).
+    pub fn update_effects(&mut self, diff: Duration) {
+        for effect_id in self.unit.update_effects(diff) {
+            self.remove_effect(effect_id);
+        }
+    }
+
+    /// One effect off, in retail's order: `0x0044`, the mark off (property 7) unless another effect still
+    /// shows it, the status word if it changed, then the speed.
+    fn remove_effect(&mut self, effect_id: u32) {
+        let word = self.unit.effects().status_word();
+        let Some(effect) = self.unit.remove_effect(effect_id) else {
+            return;
+        };
+        self.effect_update.own.push(agent_packets::effect_removed(self.agent_id, effect_id));
+        if let Some(mark) = effect.mark().filter(|mark| !self.unit.effects().shows(*mark)) {
+            self.effect_update.push_both(agent_packets::agent_property_update_int(
+                agent_packets::AGENT_PROPERTY_MARK_OFF,
+                self.agent_id,
+                mark,
+            ));
+        }
+        self.tell_status_and_speed(word);
+    }
+
+    /// The status word when it is not `word` any more, and the speed when the effects changed it. A walk
+    /// in progress goes on at the new speed.
+    fn tell_status_and_speed(&mut self, word: u32) {
+        let now = self.unit.effects().status_word();
+        if now != word {
+            self.effect_update.push_both(agent_packets::agent_update_effects(self.agent_id, now).1);
+        }
+        let speed = self.full_speed * (100 - self.unit.effects().slowed_percent()) as f32 / 100.0;
+        if speed != self.speed_base {
+            self.speed_base = speed;
+            if self.motion.speed > 0.0 {
+                self.motion.speed = speed * self.move_speed;
+            }
+            self.effect_update.push_both(agent_packets::agent_update_speed_base(self.agent_id, speed));
+        }
+    }
+
+    /// What the effects have to tell since the last call.
+    pub fn take_effect_update(&mut self) -> EffectUpdate {
+        std::mem::take(&mut self.effect_update)
     }
 
     /// What a load tells the client of this body's health and energy, in retail's order: maximum
@@ -162,6 +298,11 @@ impl Agent {
     /// with the energy rate after the capacity, as `energy_regeneration_2022` says ("Send after capacity
     /// updates"), and the health rate after it (`research/preforged-source/src/runtime/gw_vitals.h`). A
     /// rate depends on its maximum, so a new maximum sends its rate again.
+    ///
+    /// A new maximum health is told by itself, with its rate when there is one, and without the health
+    /// fraction: the client moves current health by the difference, as this body does
+    /// (`docs/evidence/isle-of-the-nameless/rurik.md`, property 42), and retail sent no 34 within 3 seconds
+    /// of 312 Deep Wounds put on or taken off (`docs/port/09-parity-audit.md`, "The effects on a body").
     pub fn take_vitals_update(&mut self, rules: &BodyRules) -> Vec<Vec<u8>> {
         let changes = self.unit.take_changes();
         let mut frames = Vec::new();
@@ -192,7 +333,7 @@ impl Agent {
                 fraction,
             ));
         }
-        if changes.contains(UnitChanges::HEALTH) || changes.contains(UnitChanges::MAX_HEALTH) {
+        if changes.contains(UnitChanges::HEALTH) {
             frames.push(agent_packets::agent_property_update_float(
                 agent_packets::AGENT_PROPERTY_HEALTH_FRACTION,
                 agent,
@@ -206,7 +347,9 @@ impl Agent {
                 self.energy_rate(rules),
             ));
         }
-        if changes.contains(UnitChanges::HEALTH_RATE) || changes.contains(UnitChanges::MAX_HEALTH) {
+        if changes.contains(UnitChanges::HEALTH_RATE)
+            || (changes.contains(UnitChanges::MAX_HEALTH) && self.unit.health_regeneration_pips() != 0)
+        {
             frames.push(agent_packets::agent_property_update_float(
                 agent_packets::AGENT_PROPERTY_HEALTH_REGEN,
                 agent,
@@ -251,10 +394,17 @@ impl Agent {
     pub fn begin_walk(&mut self, waypoints: Vec<Waypoint>) -> Option<Waypoint> {
         self.motion.waypoints = waypoints;
         self.motion.waypoint_idx = 0;
-        let first = *self.motion.waypoints.first()?;
-        self.motion.waypoint_idx = 1;
-        self.set_destination(first.pos);
-        Some(first)
+        self.motion.heading = None;
+        self.next_point()
+    }
+
+    /// Start to the walk's next point, if it has one.
+    fn next_point(&mut self) -> Option<Waypoint> {
+        let next = *self.motion.waypoints.get(self.motion.waypoint_idx)?;
+        self.motion.waypoint_idx += 1;
+        self.set_destination(next.pos);
+        self.motion.destination_cell = next.trap_id;
+        Some(next)
     }
 
     /// Point at `destination` and start moving (`agent.rs:180`).
@@ -280,12 +430,15 @@ impl Agent {
     pub fn cancel_movement(&mut self) {
         self.motion.destination = self.here();
         self.motion.speed = 0.0;
+        self.motion.heading = None;
     }
 
-    /// Take a position the client reported as the agent's own, exactly (`agent.rs:205`).
-    pub fn adopt_exact(&mut self, position: (f32, f32), plane: u16) {
-        self.position = position;
-        self.plane = plane;
+    /// Stand at a reported point. Only for a map with no path graph, where no order can be made and the
+    /// report is all there is.
+    pub fn place(&mut self, at: Pos) {
+        self.stand_still();
+        self.position = (at.x, at.y);
+        self.plane = at.plane;
     }
 
     /// Start walking straight at `destination`, replacing any walk in progress (`agent.rs:214`).
@@ -299,19 +452,22 @@ impl Agent {
     ///
     /// The reply order is the live capture's (direction, type, destination), and the types carry the
     /// speed factors GWPS's own table does: 4-6 walk at 0.66, 7-8 at 0.75, everything else at
-    /// 1.0.
+    /// 1.0. With no points nothing is sent and the walk in progress goes on, as the client's copy does.
     pub fn begin_manual_walk(
         &mut self,
         waypoints: Vec<Waypoint>,
-        direction: (f32, f32),
+        heading: (f32, f32),
         move_type: u8,
     ) -> Vec<(u16, Vec<u8>)> {
-        self.cancel_movement();
-        self.motion.waypoints.clear();
-        self.motion.waypoint_idx = 0;
         if waypoints.is_empty() {
             return Vec::new();
         }
+        let length = heading.0.hypot(heading.1);
+        let direction = if length > 0.0 {
+            (heading.0 / length, heading.1 / length)
+        } else {
+            (0.0, 0.0)
+        };
         let speed = match move_type {
             4..=6 => 0.66,
             7..=8 => 0.75,
@@ -345,30 +501,33 @@ impl Agent {
                 self.plane,
             ));
         }
+        self.motion.heading = Some(heading);
         reply
     }
 
-    /// The keyboard stop that carries its stopping point: type 9, then a destination at the point
-    /// (`agent.rs:267`).
-    pub fn stop_manual_walk(&mut self) -> Vec<(u16, Vec<u8>)> {
-        self.stand_still();
-        vec![
-            crate::server::packets::agent_packets::agent_update_speed(self.agent_id, 1.0, 9),
-            crate::server::packets::agent_packets::agent_move_to_point(
+    /// The keyboard stop that carries its stopping point: type 9, then the way to the point
+    /// (`agent.rs:267`). The body walks there: retail orders the point 0.05-0.15 s after every stop and
+    /// goes on ticking (`recordings/client/feature/movement/walk-toggle.jsonl` seq 455-466).
+    pub fn stop_manual_walk(&mut self, waypoints: Vec<Waypoint>) -> Vec<(u16, Vec<u8>)> {
+        if waypoints.is_empty() {
+            return Vec::new();
+        }
+        self.move_type = 9;
+        self.move_speed = 1.0;
+        let mut reply = vec![agent_packets::agent_update_speed(self.agent_id, 1.0, 9)];
+        if let Some(first) = self.begin_walk(waypoints) {
+            reply.push(agent_packets::agent_move_to_point(
                 self.agent_id,
-                self.position,
+                (first.pos.x, first.pos.y),
+                first.pos.plane,
                 self.plane,
-                self.plane,
-            ),
-        ]
+            ));
+        }
+        reply
     }
 
     /// The walk is over, at rest, with no waypoints left, and nothing goes on the wire
     /// (`agent.rs:280`).
-    ///
-    /// Used when the stopping point is refused: a refused correction still means the agent is not
-    /// walking, so the server's copy must stop - otherwise it keeps advancing along the abandoned path
-    /// and tells every client to keep walking it.
     pub fn stand_still(&mut self) {
         self.cancel_movement();
         self.motion.waypoints.clear();
@@ -377,130 +536,66 @@ impl Agent {
         self.move_speed = 1.0;
     }
 
-    /// Walk `delta` seconds of the current segment (`agent.rs:293`).
+    /// Walk `ms` milliseconds (`agent.rs:293`), cut where the body reaches a point.
     ///
-    /// Returns the waypoint that became the new destination, if the agent crossed one during the tick -
-    /// the caller broadcasts it, because every client is drawing this agent from the last destination it
-    /// was told. Arrival clears the walk, as GWPS does.
-    pub fn advance(&mut self, delta: f32) -> Option<Waypoint> {
-        if self.motion.speed == 0.0 {
-            return None;
-        }
-
-        let mut distance = delta * self.motion.speed;
-        let destination = self.motion.destination;
-        let to_destination = distance_between(self.position, (destination.x, destination.y));
-
-        let mut crossed = None;
-        if to_destination <= distance {
-            distance -= to_destination;
-
+    /// Retail ends a tick at the moment its copy arrives, sends the next order, and tells the rest of the
+    /// time after it (`recordings/client/feature/isle/arrive-and-tour.jsonl` seq 2059-2061). ASURA walks
+    /// past the point before it says so, which put this body ahead of the client's copy at every point.
+    ///
+    /// `extend` answers the points of a heading from where the body stands: a held key's walk goes on
+    /// from the point it reached by the whole heading again (same recording, seq 1445-1463 and
+    /// 1653-1759).
+    pub fn advance(
+        &mut self,
+        ms: u32,
+        mut extend: impl FnMut(Pos, Option<u32>, (f32, f32)) -> Vec<Waypoint>,
+    ) -> Vec<Leg> {
+        let mut legs = Vec::new();
+        let mut left = ms;
+        loop {
+            let from = self.position;
+            let speed = self.motion.speed;
+            if speed == 0.0 {
+                legs.push(Leg { ms: left, from, to: from, order: None });
+                return legs;
+            }
+            let destination = self.motion.destination;
+            let distance = self.distance_to((destination.x, destination.y));
+            // Whole milliseconds, because that is what a tick tells.
+            let needed = (distance / speed * 1000.0).ceil();
+            if needed > left as f32 {
+                let step = speed * left as f32 / 1000.0 / distance;
+                self.position.0 += (destination.x - from.0) * step;
+                self.position.1 += (destination.y - from.1) * step;
+                self.motion.cell = None;
+                legs.push(Leg { ms: left, from, to: self.position, order: None });
+                return legs;
+            }
+            let ms = needed as u32;
             self.position = (destination.x, destination.y);
             self.plane = destination.plane;
-
-            if self.motion.waypoint_idx < self.motion.waypoints.len() {
-                let next = self.motion.waypoints[self.motion.waypoint_idx];
-                self.motion.waypoint_idx += 1;
-                self.set_destination(next.pos);
-                crossed = Some(next);
-            } else {
-                distance = 0.0;
-            }
-        }
-
-        if 0.0 < distance {
-            let (dx, dy) = self.motion.direction;
-            self.position.0 += dx * distance;
-            self.position.1 += dy * distance;
-        }
-
-        if self.plane == destination.plane
-            && self.position.0 == destination.x
-            && self.position.1 == destination.y
-        {
-            self.motion.destination = Pos::default();
-            self.motion.speed = 0.0;
-            self.motion.waypoint_idx = 0;
-            self.motion.waypoints.clear();
-        }
-
-        crossed
-    }
-
-    /// Adopt a position the client reported (`agent.rs:339`).
-    ///
-    /// The first report of a session gets the full budget rather than none: the client has been standing
-    /// still while it loaded, and GWPS makes the same choice. A report farther than the budget
-    /// is walked back to the budget's edge along its own direction; a report that changes the plane and
-    /// is farther than the budget is refused.
-    pub fn adopt_report(&mut self, position: (f32, f32), plane: u16, now: Instant) -> Adopted {
-        let elapsed_ms = match self.last_report {
-            None => POSITION_UPDATE_MAX_ELAPSED_MS,
-            Some(last) => {
-                let elapsed = now.saturating_duration_since(last).as_millis() as u32;
-                if elapsed == 0 || elapsed > POSITION_UPDATE_MAX_ELAPSED_MS {
-                    POSITION_UPDATE_MAX_ELAPSED_MS
-                } else {
-                    elapsed
+            self.motion.cell = Some(self.motion.destination_cell);
+            let mut next = self.next_point();
+            if next.is_none()
+                && let Some(heading) = self.motion.heading
+            {
+                let points = extend(self.here(), self.motion.cell, heading);
+                if points.iter().any(|point| (point.pos.x, point.pos.y) != self.position) {
+                    self.motion.waypoints = points;
+                    self.motion.waypoint_idx = 0;
+                    next = self.next_point();
                 }
             }
-        };
-        self.last_report = Some(now);
-
-        let allowed = self.speed_base * (elapsed_ms as f32 / 1000.0) + POSITION_UPDATE_TOLERANCE;
-        let distance = self.distance_to(position);
-
-        if plane != self.plane {
-            // A plane change is legitimate when it is close by and suspicious when it is not.
-            return if allowed < distance {
-                Adopted::Refused
-            } else {
-                self.plane = plane;
-                self.position = position;
-                Adopted::Accepted
-            };
+            if next.is_none() {
+                let cell = self.motion.cell;
+                self.motion = Motion { cell, ..Motion::default() };
+            }
+            legs.push(Leg { ms, from, to: self.position, order: next.map(|next| (next, self.plane)) });
+            left -= ms;
+            if left == 0 {
+                return legs;
+            }
         }
-
-        if distance <= allowed {
-            self.position = position;
-            return Adopted::Accepted;
-        }
-
-        // Out of budget: move as far as the budget allows, along the reported direction.
-        let step = if distance > 0.0 {
-            allowed / distance
-        } else {
-            0.0
-        };
-        self.position = (
-            self.position.0 + (position.0 - self.position.0) * step,
-            self.position.1 + (position.1 - self.position.1) * step,
-        );
-        Adopted::Clamped
-    }
-
-    /// Adopt a correction the client sends after cancelling a walk (`agent.rs:390`).
-    ///
-    /// Only a short correction on the same plane counts; how short is the world's
-    /// `MaxAllowedCorrection` setting, which is the working implementation's
-    /// `config/Server/movement.json`.
-    pub fn adopt_correction(
-        &mut self,
-        position: (f32, f32),
-        plane: u16,
-        max_allowed_correction: f32,
-    ) -> bool {
-        if plane != self.plane || max_allowed_correction < self.distance_to(position) {
-            return false;
-        }
-        self.position = position;
-        true
-    }
-
-    /// How long ago the client last reported, for the trace (`agent.rs:399`).
-    pub fn since_last_report(&self, now: Instant) -> Option<Duration> {
-        self.last_report
-            .map(|last| now.saturating_duration_since(last))
     }
 
     /// The straight-line distance to a point (`agent.rs:404`).
@@ -569,49 +664,13 @@ mod tests {
         Agent::new(1, (0.0, 0.0), 0, (0.0, 1.0), 288.0)
     }
 
-    #[test]
-    fn a_report_inside_its_budget_is_taken_exactly() {
-        let mut agent = walker();
-        let now = Instant::now();
-        assert_eq!(agent.adopt_report((10.0, 0.0), 0, now), Adopted::Accepted);
-        assert_eq!(agent.position, (10.0, 0.0));
-
-        // One second later the budget is speed * 1 s + the tolerance: 288 + 50.
-        let later = now + Duration::from_secs(1);
-        assert_eq!(
-            agent.adopt_report((300.0, 0.0), 0, later),
-            Adopted::Accepted
-        );
-        assert_eq!(agent.position, (300.0, 0.0));
+    /// No heading goes on: the walks of these tests end at their last point.
+    fn ends(_: Pos, _: Option<u32>, _: (f32, f32)) -> Vec<Waypoint> {
+        Vec::new()
     }
 
-    #[test]
-    fn a_report_past_its_budget_is_walked_back_to_the_edge() {
-        let mut agent = walker();
-        let now = Instant::now();
-        assert_eq!(agent.adopt_report((0.0, 0.0), 0, now), Adopted::Accepted);
-        // A single millisecond of budget at 288 u/s plus the 50-unit tolerance.
-        let later = now + Duration::from_millis(1);
-        assert_eq!(
-            agent.adopt_report((1000.0, 0.0), 0, later),
-            Adopted::Clamped
-        );
-        assert!(agent.position.0 < 1000.0, "the report was not taken whole");
-        assert!(agent.position.0 > 0.0, "and the agent did move toward it");
-    }
-
-    #[test]
-    fn a_plane_change_is_refused_when_it_is_far_and_taken_when_it_is_near() {
-        let mut agent = walker();
-        let now = Instant::now();
-        assert_eq!(agent.adopt_report((0.0, 0.0), 0, now), Adopted::Accepted);
-        let later = now + Duration::from_millis(1);
-        assert_eq!(agent.adopt_report((9000.0, 0.0), 1, later), Adopted::Refused);
-        assert_eq!(agent.plane, 0, "the refused report changed nothing");
-
-        let later = later + Duration::from_millis(1);
-        assert_eq!(agent.adopt_report((5.0, 0.0), 1, later), Adopted::Accepted);
-        assert_eq!(agent.plane, 1);
+    fn point(x: f32, plane: u16, trap_id: u32) -> Waypoint {
+        Waypoint { pos: Pos { x, y: 0.0, plane }, trap_id }
     }
 
     #[test]
@@ -624,50 +683,60 @@ mod tests {
         });
         assert!(agent.motion.speed > 0.0);
         // Half a second at 288 u/s is 144 units: past the destination.
-        assert_eq!(agent.advance(0.5), None);
+        let legs = agent.advance(500, ends);
+        assert_eq!(legs.iter().map(|leg| leg.ms).collect::<Vec<_>>(), [348, 152], "the tick is cut there");
+        assert!(legs.iter().all(|leg| leg.order.is_none()));
         assert_eq!(agent.position, (100.0, 0.0));
         assert_eq!(agent.motion.speed, 0.0, "an arrival clears the walk");
     }
 
+    /// Reaching a point is told in the middle of the tick, with the plane that starts there, and the body
+    /// is never past a point the client has not been ordered beyond.
     #[test]
-    fn a_walk_crosses_a_waypoint_and_reports_it() {
+    fn a_walk_reaches_a_point_and_orders_the_next() {
         let mut agent = walker();
-        let first = Waypoint {
-            pos: Pos {
-                x: 10.0,
-                y: 0.0,
-                plane: 0,
-            },
-            trap_id: 7,
-        };
-        let second = Waypoint {
-            pos: Pos {
-                x: 20.0,
-                y: 0.0,
-                plane: 0,
-            },
-            trap_id: 8,
-        };
-        // `begin_walk` takes the first point as the current destination and leaves the rest in the list,
-        // so the point a tick crosses is the next one's (`agent.rs:164`, `:309`).
-        let started = agent.begin_walk(vec![first, second]).expect("a first point");
+        let started = agent.begin_walk(vec![point(14.4, 17, 7), point(100.0, 17, 8)]).expect("a point");
         assert_eq!(started.trap_id, 7, "the walk starts at the first point");
-        assert_eq!(agent.motion.waypoint_idx, 1);
-
-        // A tenth of a second at 288 u/s is 28.8 units: past the first point, not the second.
-        let crossed = agent.advance(0.1).expect("the first point is crossed");
-        assert_eq!(crossed.trap_id, 8);
-        assert_eq!(agent.motion.waypoint_idx, 2);
+        let legs = agent.advance(100, ends);
+        assert_eq!(legs.len(), 2);
+        assert_eq!((legs[0].ms, legs[0].to), (50, (14.4, 0.0)));
+        assert_eq!(legs[0].order, Some((point(100.0, 17, 8), 17)));
+        assert_eq!((legs[1].ms, legs[1].order), (50, None));
+        assert!((agent.position.0 - 28.8).abs() < 0.001);
     }
 
+    /// A held key: at the end of its points the walk goes on by the heading from there.
     #[test]
-    fn a_correction_is_taken_within_the_ceiling_and_refused_beyond_it() {
+    fn a_held_heading_goes_on_from_the_point_it_reached() {
         let mut agent = walker();
-        assert!(agent.adopt_correction((100.0, 0.0), 0, 250.0));
-        assert_eq!(agent.position, (100.0, 0.0));
-        assert!(!agent.adopt_correction((1000.0, 0.0), 0, 250.0));
-        assert_eq!(agent.position, (100.0, 0.0), "the refused one changed nothing");
-        assert!(!agent.adopt_correction((100.0, 0.0), 3, 250.0), "another plane");
+        agent.begin_manual_walk(vec![point(28.8, 0, 7)], (768.0, 0.0), 1);
+        let legs = agent.advance(200, |at, cell, heading| {
+            assert_eq!((at.x, cell, heading), (28.8, Some(7), (768.0, 0.0)));
+            vec![point(at.x + heading.0, 0, 9)]
+        });
+        assert_eq!(legs[0].order, Some((point(796.8, 0, 9), 0)));
+        assert!((agent.position.0 - 57.6).abs() < 0.001);
+        assert!(agent.motion.heading.is_some(), "and the key is still held");
+    }
+
+    /// A stop orders the body to the stopping point, and does not put it there.
+    #[test]
+    fn a_stop_walks_to_its_point() {
+        let mut agent = walker();
+        agent.begin_manual_walk(vec![point(768.0, 0, 7)], (768.0, 0.0), 1);
+        agent.advance(1000, ends);
+        let reply = agent.stop_manual_walk(vec![point(316.8, 0, 7)]);
+        assert_eq!(
+            reply,
+            vec![
+                agent_packets::agent_update_speed(1, 1.0, 9),
+                agent_packets::agent_move_to_point(1, (316.8, 0.0), 0, 0),
+            ]
+        );
+        assert!((agent.position.0 - 288.0).abs() < 0.001, "it is where it was");
+        agent.advance(100, ends);
+        assert!((agent.position.0 - 316.8).abs() < 0.001);
+        assert_eq!(agent.motion.speed, 0.0);
     }
 
     fn rules() -> BodyRules {
@@ -705,8 +774,136 @@ mod tests {
             body.take_vitals_update(&rules),
             vec![
                 agent_packets::agent_property_update_int(42, 7, 500),
-                agent_packets::agent_property_update_float(34, 7, 260.0 / 500.0),
+            ]
+        );
+        assert_eq!(body.unit.health(), 260, "the client adds the difference itself");
+    }
+
+    /// A body as the students' recording has it: maximum 460 and full, and its rules.
+    fn student() -> (Agent, BodyRules, crate::skills::Catalog) {
+        let rules = rules();
+        let mut body = Agent::new(7, (0.0, 0.0), 0, (1.0, 0.0), 288.0);
+        body.unit.init_stats_for_level(20, &rules);
+        body.unit.set_max_health(460);
+        body.unit.take_changes();
+        (body, rules, crate::skills::effects::tests::conditions())
+    }
+
+    /// One update as the tick makes it: the effects' own messages, then the body's.
+    fn tick(body: &mut Agent, rules: &BodyRules, ms: u64) -> Vec<Vec<u8>> {
+        let diff = Duration::from_millis(ms);
+        body.update_effects(diff);
+        body.unit.regenerate_all(diff, rules);
+        let mut frames = body.take_effect_update().own;
+        frames.extend(body.take_vitals_update(rules));
+        frames
+    }
+
+    /// Retail's batches for Bleeding, on and off: `0x0042`, [6, agent, 23], `0x00F1` 3, [44]; then
+    /// `0x0044`, [7, agent, 23], `0x00F1` 0, [44] = 0.
+    #[test]
+    fn a_bleeding_is_told_in_retail_s_order() {
+        let (mut body, rules, skills) = student();
+        body.add_effect(skills.get(478).unwrap(), 7, 0).unwrap();
+        assert_eq!(
+            tick(&mut body, &rules, 0),
+            vec![
+                agent_packets::effect_applied(7, 478, 0, 1, 25.0),
+                agent_packets::agent_property_update_int(6, 7, 23),
+                agent_packets::agent_update_effects(7, 0x3).1,
+                agent_packets::agent_property_update_float(44, 7, -6.0 / 460.0),
+            ]
+        );
+        let run = |body: &mut Agent, seconds: u64| -> Vec<Vec<u8>> {
+            (0..seconds * 10).flat_map(|_| tick(body, &rules, 100)).collect()
+        };
+        assert!(run(&mut body, 10).is_empty());
+        assert_eq!(body.unit.health(), 400, "3 pips are 6 health a second");
+        assert_eq!(
+            run(&mut body, 15),
+            vec![
+                agent_packets::effect_removed(7, 1),
+                agent_packets::agent_property_update_int(7, 7, 23),
+                agent_packets::agent_update_effects(7, 0).1,
                 agent_packets::agent_property_update_float(44, 7, 0.0),
+            ]
+        );
+    }
+
+    /// Crippled: `0x0042`, `0x00F1` 0xA, `0x0027` 144, and no mark. The others are told the word and the
+    /// speed, not the effect.
+    #[test]
+    fn a_crippled_body_walks_at_half_speed() {
+        let (mut body, _, skills) = student();
+        body.set_destination(Pos { x: 1000.0, y: 0.0, plane: 0 });
+        body.add_effect(skills.get(481).unwrap(), 7, 0).unwrap();
+        let shared = vec![
+            agent_packets::agent_update_effects(7, 0xA).1,
+            agent_packets::agent_update_speed_base(7, 144.0),
+        ];
+        let told = body.take_effect_update();
+        assert_eq!(told.others, shared);
+        assert_eq!(told.own[0], agent_packets::effect_applied(7, 481, 0, 1, 15.0));
+        assert_eq!(told.own[1..], shared[..]);
+        body.advance(1000, ends);
+        assert_eq!(body.position, (144.0, 0.0), "the walk in progress is slowed");
+        body.remove_all_effects();
+        assert_eq!(body.speed_base, 288.0);
+        body.advance(1000, ends);
+        assert_eq!(body.position, (432.0, 0.0));
+    }
+
+    /// Deep Wound: `0x0042`, `0x00F1` 0x22, [42, agent, 368], and [42, agent, 460] when it ends.
+    #[test]
+    fn a_deep_wound_lowers_the_maximum_and_gives_it_back() {
+        let (mut body, rules, skills) = student();
+        body.add_effect(skills.get(482).unwrap(), 7, 0).unwrap();
+        assert_eq!(
+            tick(&mut body, &rules, 0),
+            vec![
+                agent_packets::effect_applied(7, 482, 0, 1, 20.0),
+                agent_packets::agent_update_effects(7, 0x22).1,
+                agent_packets::agent_property_update_int(42, 7, 368),
+            ]
+        );
+        assert_eq!((body.unit.health(), body.unit.max_health()), (368, 368));
+        body.unit.set_max_health(600);
+        assert_eq!(body.unit.max_health(), 500, "at most 100 is taken");
+        body.remove_effects_of(482);
+        assert_eq!((body.unit.health(), body.unit.max_health()), (600, 600));
+    }
+
+    /// Another caster's Burning is `0x0042` alone and drains nothing more; the first one's end is
+    /// `0x0044` alone while the second is on. The same caster's is `0x0043` alone.
+    #[test]
+    fn a_second_burning_is_told_alone() {
+        let (mut body, rules, skills) = student();
+        let burning = skills.get(480).unwrap();
+        body.add_effect(burning, 7, 0).unwrap();
+        tick(&mut body, &rules, 0);
+        body.add_effect(burning, 9, 0).unwrap();
+        assert_eq!(tick(&mut body, &rules, 1_000), vec![agent_packets::effect_applied(7, 480, 0, 2, 3.0)]);
+        body.add_effect(burning, 9, 0).unwrap();
+        assert_eq!(tick(&mut body, &rules, 0), vec![agent_packets::effect_renewed(7, 0, 2, 3.0)]);
+        assert_eq!(tick(&mut body, &rules, 2_000), vec![agent_packets::effect_removed(7, 1)]);
+    }
+
+    /// Weakness and Cracked Armor share a mark: it goes on with the first and off with the last.
+    #[test]
+    fn a_shared_mark_waits_for_the_last_effect_that_shows_it() {
+        let (mut body, _, skills) = student();
+        body.add_effect(skills.get(486).unwrap(), 7, 0).unwrap();
+        body.take_effect_update();
+        body.add_effect(skills.get(2077).unwrap(), 7, 0).unwrap();
+        assert!(body.take_effect_update().others.is_empty());
+        body.remove_effects_of(486);
+        assert!(body.take_effect_update().others.is_empty());
+        body.remove_effects_of(2077);
+        assert_eq!(
+            body.take_effect_update().others,
+            vec![
+                agent_packets::agent_property_update_int(7, 7, 29),
+                agent_packets::agent_update_effects(7, 0).1,
             ]
         );
     }

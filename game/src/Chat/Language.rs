@@ -3,9 +3,9 @@
 //! AzerothCore keeps the ids in `src/server/game/Miscellaneous/Language.h` and the texts in the
 //! world database's `acore_string` table (`data/sql/base/db_world/acore_string.sql`), and formats
 //! them with `{}` placeholders (`ChatHandler::PSendSysMessage`, `Acore::StringFormat`). The texts below
-//! are that table's English column, row for row, with two Guild Wars changes, each named where it is:
+//! are that table's English column, row for row, with three Guild Wars changes, each named where it is:
 //! a command is typed after `/` here, not `.`, because the Guild Wars client's command marker is `/`
-//! (`Handlers/ChatHandler.rs`); and the product named in row 196 is this server.
+//! (`Handlers/ChatHandler.rs`); the product named in row 196 is this server; and a spell is a skill.
 //!
 //! **Not yet where it belongs.** A text an operator could change is a JSON file's (AGENTS.md rule 7),
 //! as AzerothCore keeps these in a table. Where a flavor's strings file goes is not decided
@@ -13,6 +13,8 @@
 
 use std::fmt::Display;
 
+/// `LANG_SELECT_CHAR_OR_CREATURE` (1).
+pub const LANG_SELECT_CHAR_OR_CREATURE: &str = "You should select a character or a creature.";
 /// `LANG_NO_HELP_CMD` (5).
 pub const LANG_NO_HELP_CMD: &str = "There is no help for that command";
 /// `LANG_CMD_INVALID` (6).
@@ -53,6 +55,8 @@ pub const LANG_YOU_CHANGE_SECURITY: &str = "You change security level of account
 pub const LANG_YOURS_SECURITY_CHANGED: &str = "{} changed your security level to {}.";
 /// `LANG_YOURS_SECURITY_IS_LOW` (403).
 pub const LANG_YOURS_SECURITY_IS_LOW: &str = "You have low security level for this.";
+/// `LANG_COMMAND_NOSPELLFOUND` (445), with this game's word for a spell.
+pub const LANG_COMMAND_NOSPELLFOUND: &str = "No skills found!";
 /// `LANG_CMDPARSER_EITHER` (1500).
 pub const LANG_CMDPARSER_EITHER: &str = "Either:";
 /// `LANG_CMDPARSER_OR` (1501).
