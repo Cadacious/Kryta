@@ -23,11 +23,13 @@ const REQUEST_HEX: &str = "01 00 00 00 00 f1 00 10 00 01 00 00 00 00 00 00 00 00
 
 /// The answer, as a capture prints it.
 ///
-/// Header `0x02F1`, length `0x0020`, then six `Gw.dat` file ids in tight consecutive order with a zero
-/// among them. The order is what a capture shows, not a rule; the ids are a client-build fact,
-/// refreshed by capturing the reply a live client accepts and never by arithmetic on these numbers.
+/// Header `0x02F1`, length `0x0020`, then seven words: the asset manifest's file id, the dependency
+/// table's, a fallback executable id, three words of unknown meaning (the last one zero) and the latest
+/// executable's id. The ids are a client-build fact. This set is build 39167's: the second and seventh
+/// words were read from that client's archive and the set was accepted by it on 2026-12-31; the other
+/// five are the capture of 2026-10-25. `docs/evidence/client-protocol.md` section 7.
 const ANSWER_HEX: &str =
-    "f1 02 20 00 ab f7 05 00 b4 f7 05 00 9c 43 05 00 b6 f7 05 00 b7 f7 05 00 00 00 00 00 b5 f7 05 00";
+    "f1 02 20 00 ab f7 05 00 16 e7 05 00 9c 43 05 00 b6 f7 05 00 b7 f7 05 00 00 00 00 00 9b fa 05 00";
 
 /// Why the file check could not be built.
 #[derive(Debug, Clone, PartialEq, Eq)]
