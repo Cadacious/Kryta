@@ -189,11 +189,11 @@ mod tests {
             "the byte count the client waits for"
         );
 
-        // 16 bytes is one slice of the 260-byte message: a u16 dword count, then the fixed 64 slots.
+        // 16 bytes is one slice: a u16 dword count, then those dwords.
         assert_eq!(frames.len(), 2, "the announcement and one slice");
         let slice = &frames[1];
         assert_eq!(&slice[..2], &[0x8A, 0x00], "a slice of the grid");
-        assert_eq!(slice.len(), 260, "a u16 count and the fixed 64-slot array");
+        assert_eq!(slice.len(), 2 + 2 + blob.len(), "a u16 count and the dwords it counts");
         let count = u16::from_le_bytes([slice[2], slice[3]]);
         assert_eq!(count, blob.len().div_ceil(4) as u16, "the dwords that count");
         assert_eq!(&slice[4..4 + blob.len()], &blob[..], "the blob");
