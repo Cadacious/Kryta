@@ -161,11 +161,9 @@ pub fn instance_load_player_name(name: &str) -> Vec<u8> {
 /// (`recordings/client/feature/vitals/retail-map-change.jsonl` seq 71, 953, 938; 1274, 2267, 2252).
 /// The parameter keeps the reference's name, `agent`.
 ///
-/// The explorable byte is **1 for every load**, which is what the reference sends: it hardcodes 1 with
-/// the comment `// what to put here?` (`ASURA/crates/asura-protocol/src/game/mod.rs:530-534`,
-/// `instance_load_info`; its only caller passes 1, `ASURA/crates/asura-world/src/map.rs:34-42`). It is
-/// a parameter here for the same reason it is one there, and the one caller outside tests
-/// (`WorldSession::converse`) passes 1.
+/// The explorable byte is the map's own kind, 1 for an explorable and 0 for an outpost, which is
+/// what the retail recordings carry (`WorldSession::converse` cites them). A mission shares its
+/// outpost's map number and records 1; this world hosts no mission instances.
 pub fn instance_load_info(
     agent: u32,
     map_id: u16,

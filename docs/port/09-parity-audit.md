@@ -374,7 +374,11 @@ effects across the instance; here they are the body's own, the smallest number f
 - `0x019A`'s explorable byte was `0` for an outpost here and is `1` for every load in ASURA: the
   reference hardcodes 1 with the comment `// what to put here?`
   (`ASURA/crates/asura-protocol/src/game/mod.rs:530-534`; its only caller passes 1,
-  `ASURA/crates/asura-world/src/map.rs:34-42`). Corrected in round 17.
+  `ASURA/crates/asura-world/src/map.rs:34-42`). Corrected in round 17, and replaced since: it is the
+  map's own kind again, because retail sends 0 for an outpost
+  (`recordings/client/feature/travel/login-to-portal-20261031-003720.jsonl` seq 6) and 1 for an
+  explorable (`recordings/client/feature/vitals/retail-map-change.jsonl` seq 71). With 1 everywhere the
+  client refused skill changes in Ascalon City.
 - `0x01A6`'s `is_explorable` was the destination's own kind here, which is ASURA's `auto` mode and not
   its default: ASURA sends **0 for every travel** unless `ASURA_TRAVEL_EXPLORABLE` says otherwise,
   because at 1 an explorable's load waited 5138 ms against 849 ms at 0 (`travel.rs:21-42`). It is now
