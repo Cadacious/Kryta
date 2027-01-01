@@ -4,8 +4,11 @@
 North, read from client-side recordings of the live game made on 2026-12-31 (client build 39167,
 `Gw.exe` sha256 `3aa5dcde...`) with Kryta Recorder and `tools/client/sniff-capture.py`.
 
-The recordings themselves are not here: they hold other players' names and appearance. Only NPC
-values were taken from them.
+`recordings/client/feature/npcs/` holds a filtered copy of each outpost visit the rows come from: the
+map load's `0x017C` and `0x019A` and the NPCs' own messages, with no player's. The whole recordings
+are not committed, because they hold other players' names and appearance. Each row's `recording`
+(under `recordings/`) and `seq` name the `0x0020` it was read from; the `0x009B` and `0x0056` that
+name it are in the same file.
 
 | column | from |
 |---|---|
