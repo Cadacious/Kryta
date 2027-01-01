@@ -1464,8 +1464,8 @@ fn a_second_outpost_loads_with_its_own_file_id_and_a_point_of_its_own_list() {
         );
         assert_eq!(
             block[record_at + 8],
-            1,
-            "and the explorable byte the reference hardcodes"
+            0,
+            "and an outpost is not explorable, as retail sends it"
         );
         // The instance table closes the block: `u8` count and six bytes a pair, fifteen to a batch.
         let table_start = block_bytes - table_bytes;

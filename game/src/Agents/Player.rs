@@ -342,4 +342,11 @@ mod tests {
         expected.remove(at);
         assert_eq!(without, expected);
     }
+
+
+    /// Retail's token; any other draws the NPCs on `play` as enemies.
+    #[test]
+    fn a_players_team_is_play() {
+        assert_eq!(&PLAYER_TEAM_TOKEN.to_be_bytes(), b"play");
+    }
 }
