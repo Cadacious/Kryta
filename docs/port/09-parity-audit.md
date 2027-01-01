@@ -206,7 +206,7 @@ ASURA's table marks 36 rows `Handled`; its dispatch also answers `0x80C1`, which
 | `0x0043` | an effect renewed (18) | none: the row only | `agent_packets::effect_renewed` | the same |
 | `0x0044` | an effect over (10) | none: the row only | `agent_packets::effect_removed` | the same |
 | `0x00F0` | initial effects | `agent_initial_effects` | same | ported |
-| `0x00F2` | instance loaded | `instance_loaded` | same | ported |
+| `0x00F2` | instance loaded | `instance_loaded` | same; the token is `play`, as `recordings/client/feature/isle/arrive-and-tour.jsonl` seq 921 carries it; GWPS's `0xBAADF00D` made NPCs on `play` hostile | ported |
 | `0x00F3` | title rank data (34) | none: the row only (`packets.rs:771`) | `title_packets::rank_data`, out of `Titles.rs:371` during the load | ported thin, from the retail and Preforged recordings (section 5, the title block) |
 | `0x00F4` | title rank display (8) | none: the row only (`packets.rs:772`) | `title_packets::rank_display`, after the load and on `0x8058`/`0x8059` (`WorldSession.rs:1525,1567,1577`) | ported thin, from the retail and Preforged recordings (section 5, the title block) |
 | `0x00F6` | title track info (82) | none: the row only (`packets.rs:774`) | `title_packets::track_info`, out of `Titles.rs:379` during the load | ported thin, from the retail and Preforged recordings (section 5, the title block) |
