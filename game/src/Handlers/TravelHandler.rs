@@ -367,8 +367,12 @@ impl WorldSession {
         }
         let Some(map) = crate::chat::find_map(argument, self.world.maps(), &self.world.synonyms()) else {
             // `GmCommands.c:172-177`: "Unknown map name. Type /maps." - GWPS's own sentence, sent on
-            // the answer channel (`GmChat.c:116-143`).
-            self.answer_line(state, peer, "Unknown map name. Type /maps.");
+            // the answer channel (`GmChat.c:116-143`). GWPS takes no number, so that answer is this tree's.
+            let line = match argument.trim().parse::<u32>() {
+                Ok(number) => format!("No map has the number {number}. Type /maps."),
+                Err(_) => "Unknown map name. Type /maps.".to_string(),
+            };
+            self.answer_line(state, peer, &line);
             return;
         };
         let (map_id, label) = (map.id, map.name.clone());
