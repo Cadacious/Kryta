@@ -94,6 +94,8 @@ pub const MAP_INIT_START: u16 = 0x008B;
 /// A capture reports the client's own struct, with a `u32` count, and a server that sent *that* shape
 /// got `007` at map load, measured 2026-10-30 (`ASURA/crates/asura-protocol/src/game/mod.rs:99-106`).
 /// The wire count is a `u16`, as for every counted array.
+/// Retail counts fewer than 64 (`recordings/client/feature/isle/arrive-and-tour.jsonl` seq 955 counts
+/// 21). That record is the client's struct, so it does not show the bytes on the wire.
 pub const CARTOGRAPHY_DATA: u16 = 0x008A;
 
 /// The most dwords one [`CARTOGRAPHY_DATA`] message carries: the packet table's own `Array32` length
