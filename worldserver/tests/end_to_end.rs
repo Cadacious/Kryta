@@ -1993,19 +1993,15 @@ fn a_step_through_ascalon_citys_arch_crosses_to_lakeside_county() {
         while let Ok(line) = lines.try_recv() {
             println!("world> {line}");
         }
-        // The redirect is read by hand, the way GWPS's own build frames it: `0x01A6` is 46 bytes (a
-        // two-byte header, host[24] and five dwords) and the `0x0099` after it is twelve
-        // (`ASURA/crates/asura-world/tests/load.rs:1082-1110`, `read_redirect`). The table's own walker
-        // cannot split them, which is what `0099`'s five-byte login row is about.
-
+        // The redirect is read by hand: `0x01A6` is 39 bytes (a two-byte header, host[24], then dword,
+        // byte, word, byte, dword, byte) and the `0x0099` after it is the same five bytes as at login.
         let at = plain
             .windows(2)
             .position(|window| window == [0xA6, 0x01])
             .expect("the redirect is in the crossing's answer");
-        let transfer = &plain[at..at + 46];
-        let update = &plain[at + 46..at + 58];
+        let transfer = &plain[at..at + 39];
+        let update = &plain[at + 39..at + 44];
         assert_eq!(&update[0..2], &[0x99, 0x00], "the map update follows the redirect");
-        assert_eq!(update.len(), 12, "the redirect form is twelve bytes");
         // The four frames after the pair are in the stream whether or not the table's walker can split
         // them: the party size, the party, the player withdrawn and its agent removed
         // (`ASURA/crates/asura-world/src/travel.rs:498-518`).
@@ -2018,11 +2014,12 @@ fn a_step_through_ascalon_citys_arch_crosses_to_lakeside_county() {
         let dword = |at: usize, bytes: &[u8]| {
             u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]])
         };
+        let word = |at: usize, bytes: &[u8]| u16::from_le_bytes([bytes[at], bytes[at + 1]]);
         let player_token = dword(34, transfer);
         assert_ne!(player_token, 0, "a token to reconnect with");
-        assert_eq!(dword(38, transfer), 0, "is_explorable: ASURA's default 0");
-        assert_eq!(dword(42, transfer), TO, "the redirect names the map the arch leads to");
-        assert_eq!(dword(4, update), TO, "and the map update agrees");
+        assert_eq!(transfer[33], 0, "is_explorable: ASURA's default 0");
+        assert_eq!(u32::from(word(31, transfer)), TO, "the redirect names the map the arch leads to");
+        assert_eq!(u32::from(word(2, update)), TO, "and the map update agrees");
         println!("the redirect carries map {TO} and token 0x{player_token:08X}");
 
         // The connection the client opens next, exactly as the client does it: the same world, the
