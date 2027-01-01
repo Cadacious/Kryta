@@ -14,7 +14,7 @@
 //! | | [`map_cache`], `runtime::file_hooks` | the maps the server hosts: fetched over the link into one cache, and opened in an archive file's place |
 //!
 //! The scanner, the offset resolver and the hook layer are ported from Py4GW Reforged Native
-//! (`C:\Users\Apo\Py4GW_Reforged_Native` at `e2f5664`), which is the reference for how a DLL finds
+//! (`%USERPROFILE%\Py4GW_Reforged_Native` at `e2f5664`), which is the reference for how a DLL finds
 //! and hooks this client. Each module names the file it was ported from.
 //!
 //! The parts that touch the client are `runtime`, built only for the 32-bit Windows client. The

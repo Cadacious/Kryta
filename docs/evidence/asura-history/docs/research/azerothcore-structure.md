@@ -1,6 +1,6 @@
 # The reference server's structure, read from its own tree
 
-Read 2026-11-08 from the checkout at `C:\Users\Apo\Documents\GitHub\WowWarband`, which is
+Read 2026-11-08 from the checkout at `../WowWarband`, which is
 `github.com/mod-playerbots/azerothcore-wotlk` at `30a36ec4d` (2026-11-03, branch `main`). Every claim
 below names the path it came from. This is a reading of that tree, not of our documents; where our
 documents disagree with it, this file is the measurement and the disagreement is reported.

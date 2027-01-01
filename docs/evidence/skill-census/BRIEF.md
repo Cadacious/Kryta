@@ -1,6 +1,6 @@
 # Brief: a census of what Guild Wars skills do (read fully first)
 
-Context. Kryta (C:\Users\Apo\Documents\GitHub\Kryta) is a Rust private server for the Guild Wars 1
+Context. Kryta (this repository) is a Rust private server for the Guild Wars 1
 client. Before any game mechanic is built, its owner wants one shared model that every mechanic
 plugs into. To design it we need to know EVERYTHING the game's skills do, including the rare
 things only one skill does. There are 2,320 skills with a wiki page; you are given one block of 40.

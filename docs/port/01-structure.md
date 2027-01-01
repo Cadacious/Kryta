@@ -1,6 +1,6 @@
 # The reference's structure, measured, and the order this port takes it
 
-Read from `C:\Users\Apo\Documents\GitHub\WowWarband`, which is
+Read from `../WowWarband`, which is
 `github.com/mod-playerbots/azerothcore-wotlk` at `30a36ec4d`. Every number below came from that
 checkout today, not from a document about it.
 

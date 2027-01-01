@@ -22,7 +22,10 @@ import os
 import re
 import sys
 
-DEFAULT_ASURA = r"C:\Users\Apo\Documents\GitHub\ASURA"
+# Beside this repository.
+DEFAULT_ASURA = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "ASURA"
+)
 
 BAGS_SOURCE = "crates/asura-store/src/state/inventory/seed.rs"
 ITEMS_SOURCE = "crates/asura-store/src/state/inventory/seed.rs"

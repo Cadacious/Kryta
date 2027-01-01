@@ -41,7 +41,7 @@ and recordings were not changed by this pass; one source-comment reference follo
 - **Northlands load crash (2026-11-06), file id repaired, awaiting client confirmation.**
   `logs/world-8001.log:417262-417268` records the 146 -> 147 crossing, redirect, and entry at
   `(-11574, -16170)`, then disconnection. The owner's
-  `C:/Users/Apo/Documents/Guild Wars/ArenaNet.log` at 2026-11-06 01:41:29 records
+  `%USERPROFILE%/Documents/Guild Wars/ArenaNet.log` at 2026-11-06 01:41:29 records
   `Assertion: found`, `Map.cpp(1762)`, after map file `0x8005ea96` failed to load and a default map
   was created. Decimal file id 2147871382 is already in HEAD's map 147 `basic.json` and
   `tools/map-config.sql`. The owner's live capture

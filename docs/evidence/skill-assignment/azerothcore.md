@@ -1,7 +1,7 @@
 # Known spells, trainers and the action bar in AzerothCore
 
 A survey of how AzerothCore keeps the spells a character knows, how a trainer teaches them, and how the
-action bar holds them, read from `C:\Users\Apo\Documents\GitHub\WowWarband`
+action bar holds them, read from `../WowWarband`
 (mod-playerbots/azerothcore-wotlk at `30a36ec4d`). Paths are relative to that tree's `src/server/`
 unless they start with `data/`. Facts only; every claim cites `path:line`.
 

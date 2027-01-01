@@ -27,8 +27,8 @@ The comparison below is a source inspection, not an executed test or live-game m
 These sources are the only witnesses for their respective node rules.
 
 - Py4GW Reforged commit `a5fd2e54d504605200a752b1bc991d618ed33c41`:
-  [BehaviorTree.py](https://github.com/apoguita/Py4GW_Reforged/blob/a5fd2e54d504605200a752b1bc991d618ed33c41/Py4GWCoreLib/py4gwcorelib_src/BehaviorTree.py)
-  and [headless_tree.py](https://github.com/apoguita/Py4GW_Reforged/blob/a5fd2e54d504605200a752b1bc991d618ed33c41/Py4GWCoreLib/HeroAI/headless_tree.py).
+  BehaviorTree.py (Py4GW_Reforged at `a5fd2e54`, `Py4GWCoreLib/py4gwcorelib_src/BehaviorTree.py`)
+  and headless_tree.py (Py4GW_Reforged at `a5fd2e54`, `Py4GWCoreLib/HeroAI/headless_tree.py`).
 - BehaviorTree.CPP commit `a9d6e5637f4a4fcd29fcd16b8db049de7c42006b`:
   [source tree](https://github.com/BehaviorTree/BehaviorTree.CPP/tree/a9d6e5637f4a4fcd29fcd16b8db049de7c42006b).
 - The official documentation read for this decision identifies itself as version 4.8:

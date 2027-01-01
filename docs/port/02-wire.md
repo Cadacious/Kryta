@@ -14,7 +14,7 @@ Two rules govern every line here, and both come from `AGENTS.md`:
 **One word, two servers.** In `AGENTS.md` "the reference" is AzerothCore, and that is what it means
 above, for the arrangement. Everywhere below, where this file says the reference sent, logged,
 removed, refused or answered something on the wire, it means **GWPS** - the C server ASURA was measured
-against (`C:\Users\Apo\Documents\GitHub\PreSearing`, `docs/research-sources.md`), whose send trace is
+against (`../PreSearing`, `docs/research-sources.md`), whose send trace is
 `recordings/gwps/` and whose functions are the `AuthSrv_*`, `GameSrv_*` and `Connection_*` names cited.
 
 ## The frame

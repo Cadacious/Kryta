@@ -2,7 +2,7 @@
 
 - **Status:** Accepted (owner's direction, 2026-10-30)
 - **Date:** 2026-10-30
-- Checkout: `C:\Users\Apo\Documents\GitHub\Eden`, extracted from `%USERPROFILE%\Downloads\eden.7z`
+- Checkout: `../Eden`, extracted from `%USERPROFILE%\Downloads\eden.7z`
   (the archive carries no `.git`, so there is no upstream to pull from).
 
 ## Context

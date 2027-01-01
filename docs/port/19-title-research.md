@@ -19,8 +19,8 @@ profile for one official character.
 ## Sources inspected
 
 A location under `research/` is relative to this repository. `ASURA/`, `_fork_asura_test/`,
-`Rurik/`, `Eden/`, `PreSearing/` and `WowWarband/` are under `C:\Users\Apo\Documents\GitHub\`;
-`Py4GW_Stealth/` and `Py4GW_Reforged/` are under `C:\Users\Apo\`.
+`Rurik/`, `Eden/`, `PreSearing/` and `WowWarband/` are under `../`;
+`Py4GW_Stealth/` and `Py4GW_Reforged/` are under `%USERPROFILE%\`.
 
 | project | location | title surface |
 |---|---|---|
@@ -36,7 +36,7 @@ A location under `research/` is relative to this repository. `ASURA/`, `_fork_as
 | preforged-source | `research/preforged-source/` | title profile, rank/track storage, account/character merge, restore packets |
 | entice | `research/entice/` | no title code |
 | preservation-main | `research/preservation-main/` | no title code |
-| prototype-offline | `research/prototype-offline-20261007-v1-apoguita-en/` | no title code |
+| prototype-offline | `research/prototype-offline-20261007-v1-*-en/` | no title code |
 | WowWarband | `WowWarband/` | Azeroth titles and achievements, not Guild Wars titles |
 | Py4GW Stealth | `Py4GW_Stealth/` | native `TitleStruct`, `TitleTierStruct`, title enum and thresholds |
 | Py4GW Reforged | `Py4GW_Reforged/` | `TitleID`, `TITLE_NAME`, `TITLE_TIERS`, `TITLE_CATEGORIES` |

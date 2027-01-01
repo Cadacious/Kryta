@@ -1,6 +1,6 @@
 # Brief: what a body wears and uses, read from the wiki into the mechanics model (read fully first)
 
-Context. Kryta (C:\Users\Apo\Documents\GitHub\Kryta) is a Rust server for the Guild Wars 1 client,
+Context. Kryta (this repository) is a Rust server for the Guild Wars 1 client,
 built on AzerothCore's structure. Its mechanics model is designed (`docs/port/31-mechanics-model.md`)
 and every skill states what it does in the model's shared terms
 (`config/flavors/Vanilla/World/skills/terms.json`). Decision 15 of that page places equipment in the
@@ -29,7 +29,7 @@ gh api -H "Accept: application/vnd.github.raw" "repos/frenkey-derp/scraped_wiki/
 URL-encode what GitHub needs (`%22` for a double quote, `%28` `%29` for brackets if a plain one
 fails). The page's text starts after "Jump to navigationJump to search" and ends before "Navigation
 menu". The list of every page path is at
-`C:\Users\Apo\AppData\Local\Temp\claude\7c8997748a4f3abd\fef00cd6-5a01-4aea-aeea-bb6a5275328a\scratchpad\scraped_wiki_paths.txt`
+`<scratchpad>\scraped_wiki_paths.txt`
 (27,677 lines): search it with the Grep tool to find exact file names and the pages your pages link
 to. The wiki is complete: a page you cannot find is a search that failed; look for it by other
 names (plural, `.1` variants, "(item)" suffixes) before saying it is not in the scrape.

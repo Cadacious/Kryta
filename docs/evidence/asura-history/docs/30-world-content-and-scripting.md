@@ -110,8 +110,8 @@ The source inspected is Py4GW Reforged at commit
 The file paths and line numbers below refer to that commit. The source is the only witness for
 these execution details; no live-client behavior is inferred from them.
 
-- [BehaviorTree.py](https://github.com/apoguita/Py4GW_Reforged/blob/a5fd2e54d504605200a752b1bc991d618ed33c41/Py4GWCoreLib/py4gwcorelib_src/BehaviorTree.py).
-- [HeroAI/headless_tree.py](https://github.com/apoguita/Py4GW_Reforged/blob/a5fd2e54d504605200a752b1bc991d618ed33c41/Py4GWCoreLib/HeroAI/headless_tree.py).
+- BehaviorTree.py (Py4GW_Reforged at `a5fd2e54`, `Py4GWCoreLib/py4gwcorelib_src/BehaviorTree.py`).
+- HeroAI/headless_tree.py (Py4GW_Reforged at `a5fd2e54`, `Py4GWCoreLib/HeroAI/headless_tree.py`).
 
 ### What one tick actually visits
 

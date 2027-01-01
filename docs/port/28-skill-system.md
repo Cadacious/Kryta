@@ -84,9 +84,9 @@ did not reach; the largest gaps are repeated in "What was not read", below.
 
 | source | where | build | what it is for this subject | report |
 |---|---|---|---|---|
-| HeroAI | `C:\Users\Apo\Py4GW_Reforged\Py4GWCoreLib\HeroAI`, checkout `007b71d6` | a current client | layer 3: 1,362 records and the code that reads them | read directly; this page |
-| Py4GW's native project | `C:\Users\Apo\Py4GW_Reforged_Native`, checkout `82e4746`: `include/GW/context/skill.h`, `include/GW/common/stoc.h`, `src/listeners/agent_events_listener.cpp` | a current client | layer 1: the 164-byte record with every field named; the names of the general notice's kinds; the effect and bar structures | read directly; this page |
-| Py4GW's client research | `C:\Users\Apo\Py4GW_Reforged\docs\game-client\research\gw-combat-ai-reverse-engineering.md`, 1,441 lines | a current client | how the client builds a cast or attack animation from its own record once it is told the skill id | 435 of 1,441 lines read |
+| HeroAI | `%USERPROFILE%\Py4GW_Reforged\Py4GWCoreLib\HeroAI`, checkout `007b71d6` | a current client | layer 3: 1,362 records and the code that reads them | read directly; this page |
+| Py4GW's native project | `%USERPROFILE%\Py4GW_Reforged_Native`, checkout `82e4746`: `include/GW/context/skill.h`, `include/GW/common/stoc.h`, `src/listeners/agent_events_listener.cpp` | a current client | layer 1: the 164-byte record with every field named; the names of the general notice's kinds; the effect and bar structures | read directly; this page |
+| Py4GW's client research | `%USERPROFILE%\Py4GW_Reforged\docs\game-client\research\gw-combat-ai-reverse-engineering.md`, 1,441 lines | a current client | how the client builds a cast or attack animation from its own record once it is told the skill id | 435 of 1,441 lines read |
 | Rurik | `research/Rurik` | 38797, table from 38888 | layers 1 and 2: the record decoded; a data table saying what each amount means; a working cast, with counts from recordings | `rurik.md`, `rurik-2.md` |
 | the client research | not named here | 38833 to 38974 | layer 1 from the client's side: which columns the client itself reads, the tables beside the skill table, and what the client does with each field of each message | one report, not named here |
 | Preforged | `research/preforged-source`, `research/preforged` | 37130 for the server; a current client for its table dump and recordings | the widest set of working skills, as code; a full dump of a current client's table | `preforged.md` |

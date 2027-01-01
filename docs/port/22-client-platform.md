@@ -98,7 +98,7 @@ the title feature needs do not, so a client build they do not fit does not start
 
 ## Py4GW Reforged, the reference
 
-The owner's own project, `C:\Users\Apo\Py4GW_Reforged_Native`, read at `e2f5664` (2026-11-03). It
+The owner's own project, `%USERPROFILE%\Py4GW_Reforged_Native`, read at `e2f5664` (2026-11-03). It
 builds a 32-bit `Py4GW.dll`. It is **not** Py4GW Stealth, which is a different project with no DLL;
 Stealth is what `tools/client/sniff-capture.py` uses, and is unrelated to this page.
 

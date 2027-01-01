@@ -532,7 +532,7 @@ one, interact with one, read the header out of the trace); split a stack by hand
 
 The question this answers: **for every behaviour GWPS has, does ASURA have it, and is it the same
 behaviour?** Nothing here is a plan to rewrite ASURA like GWPS. The reference is
-`C:\Users\Apo\Documents\GitHub\PreSearing` (read-only, never modified); the measure is what GWPS
+`../PreSearing` (read-only, never modified); the measure is what GWPS
 *observably does*: the messages it puts on the wire, the lines it prints, and the rows it writes.
 
 Citations are `File.c:line` inside `PreSearing\code\OpenTyria` for GWPS and `crate/src/file.rs:line`
