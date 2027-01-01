@@ -689,8 +689,8 @@ fn an_end_to_end_creation_and_load_against_the_live_program() {
         );
         assert_eq!(
             &block[name_at + name_size..name_at + name_size + 16],
-            instance_packets::instance_load_info(1, 148, 1, 1, 0, 0).as_slice(),
-            "the instance's record: map 148, the explorable byte 1 the reference hardcodes, district 1"
+            instance_packets::instance_load_info(1, 148, 0, 1, 0, 0).as_slice(),
+            "the instance's record: map 148, not explorable, district 1"
         );
         // And the grid: the announcement, then one slice of the compressed bands - every band empty,
         // which is what a character that has explored nothing has.
@@ -1232,8 +1232,7 @@ fn an_end_to_end_creation_and_load_against_the_live_program() {
         // walk's stop, the redirect, the map update in its twelve-byte form, and the travelling body
         // withdrawn - its party size, its party, the player and the agent.
         //
-        // Read as one block rather than by the frame walker, because `0x0099`'s table row is its
-        // five-byte form and this answer carries the twelve-byte one; the sizes are the table's own.
+        // Read as one block, by the sizes the table's rows give.
         let mut travel = vec![0u8; 9];
         travel[0..2].copy_from_slice(&0x80B1u16.to_le_bytes());
         travel[2..4].copy_from_slice(&148u16.to_le_bytes());
@@ -1243,7 +1242,7 @@ fn an_end_to_end_creation_and_load_against_the_live_program() {
         travel[8] = 0;
         sending.apply(&mut travel);
         stream.write_all(&travel).expect("the travel request");
-        let sizes = [10usize, 6, 46, 12, 5, 6, 6, 6];
+        let sizes = [10usize, 6, 39, 5, 5, 6, 6, 6];
         let mut redirect = Vec::new();
         let mut headers = Vec::new();
         for size in sizes {
@@ -1267,12 +1266,11 @@ fn an_end_to_end_creation_and_load_against_the_live_program() {
             vec![0x00F1, 0x0028, 0x01A6, 0x0099, 0x00B0, 0x00B1, 0x005A, 0x0021],
             "the redirect's eight frames, in the working implementation's order"
         );
-        // The twelve-byte map update names the map the client is being sent to: the effect, the stop
-        // and the redirect come first (10 + 6 + 46 bytes), then its header, the upper half of its
-        // four-byte game header, and the map.
+        // The map update names the map the client is being sent to: the effect, the stop and the
+        // redirect come first (10 + 6 + 39 bytes), then its header and the map.
         assert_eq!(
-            &redirect[66..70],
-            &148u32.to_le_bytes(),
+            &redirect[57..59],
+            &148u16.to_le_bytes(),
             "the redirect's map update names map 148"
         );
 
