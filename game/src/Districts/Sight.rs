@@ -16,10 +16,14 @@
 //!
 //! A definition, a gadget model and an item are told once per connection (A.4).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
+use crate::agents::Agent;
+use crate::combat::damage::{Armor, Weapon};
+use crate::combat::fighter::Home;
+use crate::globals::object_mgr::BodyRules;
 use crate::maps::population::{GadgetDeclaration, HeldItem, Kind, LoadPhase, Population, Property};
-use crate::server::packets::{agent_packets, item_packets, npc_packets};
+use crate::server::packets::{agent_packets, combat_packets, item_packets, npc_packets};
 
 /// What one load has told a connection so far: each definition, gadget model and item once.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -78,15 +82,65 @@ pub fn spawn_all(population: &Population, mut allocate: impl FnMut() -> u32) -> 
         .collect()
 }
 
+/// The body of a living agent, or `None` for a gadget, an object or an item: its numbers for its level
+/// from the flavor's rules, with what its definition states on itself in their place, and what it holds.
+pub fn body_of(population: &Population, spawned: &Spawned, rules: &BodyRules) -> Option<Agent> {
+    let entry = &population.agents[spawned.entry];
+    let Kind::Living { definition, level, speed, team, items, weapons, .. } = &entry.kind else {
+        return None;
+    };
+    let stated = population.definition(*definition)?;
+    let mut body = Agent::new(spawned.agent_id, entry.position, entry.plane, entry.direction, *speed);
+    let level = level.unwrap_or(u32::from(stated.level));
+    body.init_for_level(level, rules);
+    if let Some(health) = stated.health.and_then(|health| u32::try_from(health).ok()) {
+        body.unit.set_max_health(health);
+        body.unit.set_health(health);
+    }
+    if let Some(energy) = stated.energy {
+        body.unit.set_max_energy(energy);
+        body.unit.set_energy(energy);
+    }
+    // Its creation is what tells them.
+    body.unit.take_changes();
+    let here = body.here();
+    let fighter = &mut body.combat;
+    fighter.team = *team;
+    fighter.profession = stated.profession;
+    fighter.weapon = weapons[0]
+        .and_then(|hand| items.get(hand))
+        .and_then(|held| Weapon::of(held.item.item_type, &held.item.modifiers, &rules.combat));
+    if let (Some(weapon), Some(damage)) = (fighter.weapon.as_mut(), stated.damage) {
+        weapon.damage = Some(damage);
+    }
+    fighter.armor = match stated.armor {
+        Some(armor) => Armor::stated(armor),
+        None => Armor::of_level(level, stated.profession, &rules.combat),
+    };
+    fighter.respawn_after = stated.respawn_after_ms.map(u64::from);
+    fighter.home = Home { at: here, facing: entry.direction };
+    Some(body)
+}
+
 /// Every agent of the copy, created on one loading connection, split as a load sends them: the ones
 /// before the player's own `0x0059`, and the ones after the load's `0x018E` (A.3: seq 1088-1116 and
 /// 1155-1375).
-pub fn load_frames(population: &Population, spawned: &[Spawned]) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
+///
+/// A living agent is created where its body stands and as it is: its status word, whether it is dead,
+/// its marks and its health.
+pub fn load_frames(
+    population: &Population,
+    spawned: &[Spawned],
+    bodies: &BTreeMap<u32, Agent>,
+    rules: &BodyRules,
+) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
     let mut known = Known::default();
     let mut before = Vec::new();
     let mut after = Vec::new();
     for one in spawned {
-        let frames = create_frames(population, one, &mut known);
+        let body = bodies.get(&one.agent_id);
+        let mut frames = create_frames(population, one, body, &mut known);
+        frames.extend(body.map(|body| body.present_state(rules)).unwrap_or_default());
         match population.agents[one.entry].load_phase {
             LoadPhase::BeforePlayer => before.extend(frames),
             LoadPhase::AfterLoadFinish => after.extend(frames),
@@ -108,7 +162,12 @@ fn item_frames(item: &HeldItem, id: u32) -> Vec<Vec<u8>> {
 }
 
 /// The messages that create one of the copy's agents on a connection, where its entry stands.
-fn create_frames(population: &Population, spawned: &Spawned, known: &mut Known) -> Vec<Vec<u8>> {
+fn create_frames(
+    population: &Population,
+    spawned: &Spawned,
+    body: Option<&Agent>,
+    known: &mut Known,
+) -> Vec<Vec<u8>> {
     let entry = &population.agents[spawned.entry];
     let agent_id = spawned.agent_id;
     let mut frames = Vec::new();
@@ -116,9 +175,9 @@ fn create_frames(population: &Population, spawned: &Spawned, known: &mut Known) 
         agent_id,
         model_id: 0,
         agent_type: agent_packets::AGENT_TYPE_LIVING,
-        position: entry.position,
-        plane: entry.plane,
-        direction: entry.direction,
+        position: body.map_or(entry.position, |body| body.position),
+        plane: body.map_or(entry.plane, |body| body.plane),
+        direction: body.map_or(entry.direction, |body| body.facing),
         speed_base: 0.0,
         player_team_token: 0,
     };
@@ -162,8 +221,9 @@ fn create_frames(population: &Population, spawned: &Spawned, known: &mut Known) 
                 ));
             }
             // Every map NPC of the isle starts with no effect bit (A.4: `0x00F0 [agent, 0]` in all 99
-            // first creates of the map's own bodies).
-            frames.push(agent_packets::agent_initial_effects(agent_id, 0));
+            // first creates of the map's own bodies); one with effects on it is created with its word.
+            let word = body.map_or(0, Agent::status_word);
+            frames.push(agent_packets::agent_initial_effects(agent_id, word));
             frames.push(npc_packets::world_create_map_agent(
                 &agent_packets::CreateAgent {
                     model_id: npc_packets::CHAR_CLASS_NPC_BASE | definition,
@@ -171,7 +231,11 @@ fn create_frames(population: &Population, spawned: &Spawned, known: &mut Known) 
                     player_team_token: *team,
                     ..create
                 },
-                npc_packets::H000B_NPC,
+                if body.is_some_and(|body| body.combat.is_dead()) {
+                    combat_packets::FLAGS_DEAD_NPC
+                } else {
+                    npc_packets::H000B_NPC
+                },
                 npc_packets::H0027_LIVING,
             ));
             for (index, item) in items.iter().enumerate() {
@@ -296,7 +360,12 @@ mod tests {
             next
         });
         assert_eq!(spawned.len(), isle.agents.len());
-        let (before, after) = load_frames(&isle, &spawned);
+        let rules = BodyRules::load("../config/flavors/Vanilla/World").expect("the rules read");
+        let bodies: BTreeMap<u32, Agent> = spawned
+            .iter()
+            .filter_map(|one| Some((one.agent_id, body_of(&isle, one, &rules)?)))
+            .collect();
+        let (before, after) = load_frames(&isle, &spawned, &bodies, &rules);
         let creates = before.iter().chain(&after).filter(|frame| frame[..2] == [0x20, 0x00]).count();
         assert_eq!(creates, isle.agents.len(), "one 0x0020 per agent");
         let definitions = before.iter().chain(&after).filter(|frame| frame[..2] == [0x56, 0x00]).count();

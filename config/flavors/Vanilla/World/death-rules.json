@@ -1,0 +1,20 @@
+{
+  "note": "What happens in this flavor when a body's health reaches 0. Read once at start-up (game/src/Combat/Rules.rs).",
+  "information": {
+    "penalty": "A player's death lowers its maximum health and energy by 15% each time, down to -60% (docs/game-rules.md E12).",
+    "no_penalty_maps": "Maps where a death costs nothing: pre-Searing Ascalon (docs/game-rules.md R44), by map id.",
+    "return": "A player comes back by itself after 10 seconds with all its health and energy: retail's Isle of the Nameless (recordings/client/feature/isle/master-of-hexes-death.jsonl seq 348, 380-408). Other ways back - a resurrection skill, a shrine the party was wiped to, a party defeated for good - are not built.",
+    "body_told_dead_after_ms": "An NPC is told dead 250 ms after the hit that killed it (practice-target.jsonl seq 307 to 311)."
+  },
+  "penalty": {
+    "percent_per_death": 15,
+    "most_percent": 60
+  },
+  "no_penalty_maps": [145, 146, 147, 148, 149, 150, 151, 160, 161, 162, 163, 164, 165, 166, 208, 321, 342, 828],
+  "return": {
+    "after_seconds": 10,
+    "health_percent": 100,
+    "energy_percent": 100
+  },
+  "body_told_dead_after_ms": 250
+}

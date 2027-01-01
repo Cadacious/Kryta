@@ -5,16 +5,19 @@
 //! AzerothCore's `unstuck` subject but GWPS's behaviour (`GmChat.c`, as
 //! `ASURA/crates/asura-world/src/chat.rs:260-287` ports it): it broadcasts where the agent stands,
 //! **not** `AGENT_STOP_MOVING` - that is what `0x8028` answers. And `effect` and `effect remove`, which put a
-//! skill's effect on the selected body and take it off.
+//! skill's effect on the selected body and take it off; `damage`, `die`, `revive` and `combatstop` on the
+//! selected body, and `skill` and `skill back` (`cs_cast.cpp`'s `cast` and `cast back`, in this game's word).
+//! A body that is not a player's is taken where AzerothCore's `revive` and `combatstop` take players only.
 //!
-//! **Ported thin, and said so.** The rest of `cs_misc` (`die`, `revive`, `damage`, `kick`, `mute`,
-//! `summon`, `appear`, `gps`, `save`, `combatstop` and the others) is not here; `die`, `revive` and
-//! `damage` wait for death (`docs/port/34-world-simulation.md`).
+//! **Ported thin, and said so.** The rest of `cs_misc` (`kick`, `mute`, `summon`, `appear`, `gps`, `save`
+//! and the others) is not here; nor are `damage`'s `#school` and `#spellid`, `cast`'s `triggered`, and a player
+//! named instead of selected.
 
 use game::accounts::rbac;
 use game::chat::chat_commands::{ChatCommandBuilder, ChatCommandTable, Console, Tail};
 use game::chat::chat_handler::ChatHandler;
 use game::chat::language;
+use game::combat::Refusal;
 use game::scripting::{CommandScript, ScriptMgr, ScriptObject};
 
 struct MiscCommandscript;
@@ -45,6 +48,42 @@ impl CommandScript for MiscCommandscript {
                     ),
                 ],
             ),
+            ChatCommandBuilder::table(
+                "skill",
+                vec![
+                    ChatCommandBuilder::command(
+                        "back",
+                        handle_skill_back_command,
+                        rbac::RBAC_PERM_COMMAND_CAST_BACK,
+                        Console::No,
+                    ),
+                    ChatCommandBuilder::command(
+                        "",
+                        handle_skill_command,
+                        rbac::RBAC_PERM_COMMAND_CAST,
+                        Console::No,
+                    ),
+                ],
+            ),
+            ChatCommandBuilder::command(
+                "damage",
+                handle_damage_command,
+                rbac::RBAC_PERM_COMMAND_DAMAGE,
+                Console::No,
+            ),
+            ChatCommandBuilder::command("die", handle_die_command, rbac::RBAC_PERM_COMMAND_DIE, Console::No),
+            ChatCommandBuilder::command(
+                "revive",
+                handle_revive_command,
+                rbac::RBAC_PERM_COMMAND_REVIVE,
+                Console::No,
+            ),
+            ChatCommandBuilder::command(
+                "combatstop",
+                handle_combat_stop_command,
+                rbac::RBAC_PERM_COMMAND_COMBATSTOP,
+                Console::No,
+            ),
             ChatCommandBuilder::command(
                 "commands",
                 handle_commands_command,
@@ -70,11 +109,15 @@ fn handle_effect_command(handler: &mut ChatHandler<'_>, (skill_id,): (u32,)) -> 
         handler.send_error_message(language::LANG_COMMAND_NOSPELLFOUND);
         return false;
     };
-    let mut added = Ok(());
-    if !handler.with_selected_player(&mut |player| added = player.add_effect(skill, player.agent_id, 0)) {
-        handler.send_error_message(language::LANG_SELECT_CHAR_OR_CREATURE);
+    let added = handler.with_selected_body(|copy, _, target, _| {
+        if !copy.is_alive(target) {
+            return Err(Refusal::Dead.says().to_string());
+        }
+        copy.with_agent(target, |body| body.add_effect(skill, target, 0)).unwrap_or(Ok(()))
+    });
+    let Some(added) = added else {
         return false;
-    }
+    };
     if let Err(reason) = added {
         handler.send_error_message(&format!("{reason}."));
         return false;
@@ -85,19 +128,101 @@ fn handle_effect_command(handler: &mut ChatHandler<'_>, (skill_id,): (u32,)) -> 
 /// `effect remove #skillid` and `effect remove all` (`HandleUnAuraCommand`, `cs_misc.cpp:722-756`): the skill's effects
 /// off the selected body, or every effect.
 fn handle_effect_remove_command(handler: &mut ChatHandler<'_>, (skills,): (String,)) -> bool {
-    if !handler.has_selected_player() {
-        handler.send_error_message(language::LANG_SELECT_CHAR_OR_CREATURE);
-        return false;
-    }
     if skills == "all" {
-        return handler.with_selected_player(&mut |player| player.remove_all_effects());
+        let done = handler.with_selected_body(|copy, _, target, _| {
+            copy.with_agent(target, |body| body.remove_all_effects());
+        });
+        return done.is_some();
     }
     let known = skills.parse().ok().filter(|id| handler.world().skills().get(*id).is_some());
     let Some(skill_id) = known else {
         handler.send_error_message(language::LANG_COMMAND_NOSPELLFOUND);
         return false;
     };
-    handler.with_selected_player(&mut |player| player.remove_effects_of(skill_id))
+    let done = handler.with_selected_body(|copy, _, target, _| {
+        copy.with_agent(target, |body| body.remove_effects_of(skill_id));
+    });
+    done.is_some()
+}
+
+/// `skill #skillid` (`HandleCastCommand`, `cs_cast.cpp:92-118`): the speaker uses the skill on the selected
+/// body, whether or not it is on its bar, by its own rules: cost, range, activation and recharge.
+fn handle_skill_command(handler: &mut ChatHandler<'_>, (skill_id,): (u32,)) -> bool {
+    let used = handler.with_selected_body(|copy, me, target, laws| {
+        copy.use_skill(me, skill_id, 0, Some(target), None, laws)
+    });
+    say_skill(handler, skill_id, used)
+}
+
+/// `skill back #skillid` (`HandleCastBackCommand`, `cs_cast.cpp:120-146`): the selected body uses the skill on
+/// the speaker.
+fn handle_skill_back_command(handler: &mut ChatHandler<'_>, (skill_id,): (u32,)) -> bool {
+    let used = handler.with_selected_body(|copy, me, target, laws| {
+        copy.use_skill(target, skill_id, 0, Some(me), None, laws)
+    });
+    say_skill(handler, skill_id, used)
+}
+
+/// Why a skill was not used, or what of it this server does not do yet.
+fn say_skill(handler: &mut ChatHandler<'_>, skill_id: u32, used: Option<Result<(), Refusal>>) -> bool {
+    let Some(used) = used else {
+        return false;
+    };
+    let Some(skill) = handler.world().skills().get(skill_id) else {
+        handler.send_error_message(language::LANG_COMMAND_NOSPELLFOUND);
+        return false;
+    };
+    if let Err(refusal) = used {
+        handler.send_error_message(&format!("{} is not used: {}.", skill.name, refusal.says()));
+        return false;
+    }
+    let missing = game::skills::using::not_done(skill);
+    if !missing.is_empty() {
+        handler.send_sys_message(&format!("{} also does what this server does not do yet: {}.", skill.name, missing.join("; ")));
+    }
+    true
+}
+
+/// `damage #amount [pct]` (`HandleDamageCommand`, `cs_misc.cpp:3244-3274`): the speaker takes that much health
+/// from the selected body, or that part of its maximum.
+fn handle_damage_command(handler: &mut ChatHandler<'_>, (amount, percent): (u32, Option<String>)) -> bool {
+    let percent = percent.is_some_and(|percent| "pct".starts_with(percent.as_str())) && amount <= 100;
+    let done = handler.with_selected_body(|copy, me, target, laws| {
+        let max = copy.body(target).map_or(0, |body| body.unit.max_health());
+        let points = if percent { max * amount / 100 } else { amount };
+        points == 0 || copy.deal_damage(target, Some(me), points, false, laws)
+    });
+    say_state(handler, done, Refusal::Dead.says())
+}
+
+/// `die` (`HandleDieCommand`, `cs_misc.cpp:1164-1199`): the selected body dies.
+fn handle_die_command(handler: &mut ChatHandler<'_>, (): ()) -> bool {
+    let done = handler.with_selected_body(|copy, me, target, laws| copy.kill(target, Some(me), laws));
+    say_state(handler, done, "the body is dead already")
+}
+
+/// `revive` (`HandleReviveCommand`, `cs_misc.cpp:1201-1224`): the selected body comes back now.
+fn handle_revive_command(handler: &mut ChatHandler<'_>, (): ()) -> bool {
+    let done = handler.with_selected_body(|copy, _, target, laws| copy.revive(target, laws));
+    say_state(handler, done, "the body is not dead")
+}
+
+/// `combatstop` (`HandleCombatStopCommand`, `cs_misc.cpp:3276-3300`): the selected body stops its attack and the
+/// skill it is using.
+fn handle_combat_stop_command(handler: &mut ChatHandler<'_>, (): ()) -> bool {
+    let done = handler.with_selected_body(|copy, _, target, _| {
+        let used = copy.stop_using(target);
+        copy.stop_attack(target) || used
+    });
+    say_state(handler, done, "the body is not fighting")
+}
+
+/// Answer a command that did nothing with why.
+fn say_state(handler: &mut ChatHandler<'_>, done: Option<bool>, why_not: &str) -> bool {
+    if done == Some(false) {
+        handler.send_error_message(&format!("Nothing changed: {why_not}."));
+    }
+    done == Some(true)
 }
 
 /// `commands` (`HandleCommandsCommand`, `cs_misc.cpp:1158-1162`): every command the speaker can see.
@@ -231,9 +356,55 @@ mod tests {
         assert!(rows[1].contains("rubber band at the stairs") && rows[1].contains("[12.5,-3.0,4]"), "{}", rows[1]);
     }
 
-    /// The commands as a player types them, against the flavor's own command table and skills.
+    /// A game master in a copy, with itself selected.
+    struct InCopy<'w> {
+        master: GameMaster,
+        world: &'w World,
+        copy: game::districts::RunningCopy,
+    }
+
+    impl ChatSession for InCopy<'_> {
+        fn security(&self) -> common::common::AccountTypes {
+            self.master.security()
+        }
+        fn has_permission(&self, permission_id: u32) -> bool {
+            self.master.has_permission(permission_id)
+        }
+        fn player_name(&self) -> String {
+            self.master.player_name()
+        }
+        fn account(&self) -> [u8; 16] {
+            self.master.account()
+        }
+        fn logs_dir(&self) -> std::path::PathBuf {
+            self.master.logs_dir()
+        }
+        fn timestamp(&self) -> String {
+            self.master.timestamp()
+        }
+        fn send_sys_line(&mut self, line: &str) {
+            self.master.send_sys_line(line);
+        }
+        fn speak(&mut self, _marker: char, _text: &str) {}
+        fn whisper(&mut self, _text: &str) {}
+        fn with_player(&mut self, work: &mut dyn FnMut(&mut Agent)) -> bool {
+            self.copy.with_agent(1, |body| work(body)).is_some()
+        }
+        fn with_selected_body(&mut self, work: &mut game::chat::chat_handler::SelectedBody<'_>) -> bool {
+            work(&mut self.copy, 1, 1, &self.world.laws());
+            true
+        }
+        fn send_frames(&mut self, _frames: Vec<Vec<u8>>, _what: &str) {}
+        fn teleport(&mut self, _destination: &str) {}
+        fn log(&mut self, _line: &str) {}
+        fn usage_context(&mut self) -> String {
+            String::new()
+        }
+    }
+
+    /// The commands as a player types them, against the flavor's own command table, rules and skills.
     #[test]
-    fn effect_puts_a_condition_on_and_effect_remove_takes_it_off() {
+    fn the_body_commands_act_on_the_selected_body() {
         let log = common::logging::Log::new();
         let mut scripts = game::scripting::ScriptMgr::new();
         scripts.set_script_loader(crate::add_scripts);
@@ -241,25 +412,51 @@ mod tests {
         let mut world = World::new(1);
         world.set_scripts(scripts);
         world.load_commands("../config/flavors/Vanilla/Server/commands.json", &log).unwrap();
+        world.load_body_rules("../config/flavors/Vanilla/World", &log).unwrap();
         world.load_skills("../config/flavors/Vanilla/World", &log).unwrap();
-        let mut master = GameMaster {
-            agent: Agent::new(1, (0.0, 0.0), 0, (1.0, 0.0), 288.0),
-            lines: Vec::new(),
+        let mut body = Agent::new(1, (0.0, 0.0), 0, (1.0, 0.0), 288.0);
+        assert!(body.init_for_level(20, world.body_rules()));
+        body.combat.is_player = true;
+        let mut copy = game::districts::RunningCopy::new(280, 1);
+        let view = game::districts::PeerView {
+            player_id: 1,
+            agent_id: 1,
+            name: "Tester".into(),
+            account: [7; 16],
+            security: common::common::AccountTypes::GameMaster,
+            standing: game::districts::Standing { position: (0.0, 0.0), plane: 0, direction: (1.0, 0.0) },
+            equipped: [0; 9],
+            displayed_rank: 0,
+            map_id: 280,
+            district: 1,
         };
-        let mut say = |line: &str| -> (Vec<u32>, Vec<String>) {
-            ChatHandler::new(&world, &mut master).parse_commands(line);
-            let on = master.agent.unit.effects().iter().map(|effect| effect.skill_id).collect();
-            (on, std::mem::take(&mut master.lines))
+        copy.join(view, std::sync::Arc::new(game::server::world_socket::SessionQueues::new()), Some(body));
+        let master = GameMaster { agent: Agent::new(1, (0.0, 0.0), 0, (1.0, 0.0), 288.0), lines: Vec::new() };
+        let mut session = InCopy { master, world: &world, copy };
+        let mut say = |line: &str| -> (Vec<u32>, u32, Vec<String>) {
+            ChatHandler::new(&world, &mut session).parse_commands(line);
+            let unit = &session.copy.body(1).unwrap().unit;
+            let on = unit.effects().iter().map(|effect| effect.skill_id).collect();
+            (on, unit.health(), std::mem::take(&mut session.master.lines))
         };
-        assert_eq!(say("effect 478"), (vec![478], vec![]));
-        assert_eq!(say("effect 478"), (vec![478], vec![]), "again is a renewal, not a second one");
+        let none: Vec<String> = Vec::new();
+        assert_eq!(say("effect 478"), (vec![478], 480, none.clone()));
+        assert_eq!(say("effect 478").0, [478], "again is a renewal, not a second one");
         assert_eq!(say("effect 480").0, [478, 480]);
-        assert_eq!(say("effect remove 478"), (vec![480], vec![]));
-        assert_eq!(say("effect 481").0, [480, 481]);
-        assert_eq!(say("effect remove all"), (vec![], vec![]));
-        assert_eq!(say("effect 999999"), (vec![], vec!["No skills found!".to_string()]));
-        assert_eq!(say("effect remove nothing"), (vec![], vec!["No skills found!".to_string()]));
-        let (on, lines) = say("effect 194");
-        assert_eq!((on, lines), (vec![], vec!["Flare (194) is not an effect this server puts on a body yet.".to_string()]));
+        assert_eq!(say("effect remove 478"), (vec![480], 480, none.clone()));
+        assert_eq!(say("effect remove all").0, [0; 0]);
+        assert_eq!(say("effect 999999").2, ["No skills found!"]);
+        assert_eq!(say("effect remove nothing").2, ["No skills found!"]);
+        assert_eq!(say("effect 194").2, ["Flare (194) leaves nothing in force."]);
+        assert_eq!(say("damage 80"), (vec![], 400, none.clone()));
+        assert_eq!(say("damage 50 pct"), (vec![], 160, none.clone()));
+        assert_eq!(say("combatstop").2, ["Nothing changed: the body is not fighting."]);
+        assert_eq!(say("skill 999999").2, ["No skills found!"]);
+        assert_eq!(say("skill 194").2, ["Flare is not used: the target is not one it can be used on."]);
+        assert_eq!(say("revive").2, ["Nothing changed: the body is not dead."]);
+        assert_eq!(say("die"), (vec![], 0, none.clone()));
+        assert_eq!(say("die").2, ["Nothing changed: the body is dead already."]);
+        let (_, health, lines) = say("revive");
+        assert!(health > 0 && lines.is_empty(), "{health} {lines:?}");
     }
 }

@@ -64,6 +64,8 @@ pub struct Districts {
     log: Option<Log>,
     /// TEMPORARY - the maps' populations, a proof of work (`docs/port/34-world-simulation.md`).
     populations: Vec<Arc<crate::maps::population::Population>>,
+    /// The rules the bodies of a new copy are made by.
+    rules: crate::globals::object_mgr::BodyRules,
 }
 
 impl Default for Districts {
@@ -80,6 +82,7 @@ impl Districts {
             store: None,
             log: None,
             populations: Vec::new(),
+            rules: crate::globals::object_mgr::BodyRules::default(),
         }
     }
 
@@ -248,6 +251,11 @@ impl Districts {
         self.populations = populations;
     }
 
+    /// The rules the bodies of a new copy are made by.
+    pub fn set_rules(&mut self, rules: crate::globals::object_mgr::BodyRules) {
+        self.rules = rules;
+    }
+
     /// Open a copy, and write the row that records it.
     fn open_copy(&mut self, map: &MapEntry, district: u32, language: u32) {
         let db_id = match self.store.as_ref() {
@@ -267,7 +275,7 @@ impl Districts {
         // TEMPORARY - a proof of work (`docs/port/34-world-simulation.md`): the map's own agents take
         // the copy's first agent ids.
         if let Some(population) = self.populations.iter().find(|population| population.map_id == map.id) {
-            running.populate(Arc::clone(population));
+            running.populate(Arc::clone(population), &self.rules);
         }
         self.copies.push(Copy {
             map_id: map.id,

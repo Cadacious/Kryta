@@ -427,6 +427,15 @@ impl crate::chat::chat_handler::ChatSession for ChatLine<'_> {
         self.session.with_agent(self.state, |agent| work(agent)).is_some()
     }
 
+    fn with_selected_body(&mut self, work: &mut crate::chat::chat_handler::SelectedBody<'_>) -> bool {
+        let selected = self.state.selected;
+        let ran = self.session.in_copy(self.state, |copy, me, laws| {
+            let target = selected.filter(|agent| copy.body(*agent).is_some()).unwrap_or(me);
+            work(copy, me, target, laws);
+        });
+        ran.is_some()
+    }
+
     fn send_frames(&mut self, frames: Vec<Vec<u8>>, what: &str) {
         self.session.send(self.peer, &frames, what);
     }

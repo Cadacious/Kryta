@@ -77,10 +77,10 @@ screen's conversation", is the frames.
 | R29, R30, R31 what is in a map before anyone arrives | blocked | live initialization captures contain agent-creation observations (`docs/port/12-research-and-control-panel.md`); the map NPC population and its spawn rows are not implemented |
 | R34 the compass range gates spawns and ticks | blocked | needs agents; the range is a setting (`World.CompassRange` 10,000) |
 | R43 aggro is a bubble | not started | needs agents |
-| R44 death and the death penalty | not started | `game/Combat/` is a stub |
+| R44 death and the death penalty | partly | `game/src/Combat/Death.rs`, by `death-rules.json`; not kept from map to map, and no party defeat. Not seen on a client |
 | R46 pre-Searing level convention | not started | no levelling beyond the row's `level` 1 |
 | R48 level 20 and experience | not started | `characters.level`/`experience` columns exist; nothing changes them |
-| R50 skills: quests, trainers, capture | not started | `game/Skills/` is a stub |
+| R50 skills: quests, trainers, capture | not started | a skill can be used (`game/src/Skills/Using.rs`); nothing gives a character one |
 | R51 attribute points from level-ups | not started | |
 | R55 a quest affects only the log | not started | `game/Quests/` is a stub |
 | R45 gold is per character; the bank holds gold and materials | data | `characters.gold` is written 0 at creation and drawn into the load's `0x0141` from the row (`a_travel_record_decides_the_map_and_the_district`, gold 1234); nothing changes it yet, and no bank rows exist |

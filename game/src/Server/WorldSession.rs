@@ -213,6 +213,12 @@ const CLIENT_PARTY_TRAVEL: u16 = 0x80B1;
 /// `GAME_CMSG_TRAVEL_INIT` (`0x80C1`, ten bytes): the client touched a travel object. Two agent ids;
 /// `ASURA/crates/asura-world/src/dispatch.rs:73` answers it with `travel::handle_travel_init`.
 const CLIENT_TRAVEL_INIT: u16 = 0x80C1;
+/// `GAME_CMSG_ATTACK_AGENT` (`0x8026`): attack an agent.
+const CLIENT_ATTACK: u16 = 0x8026;
+/// `GAME_CMSG_USE_SKILL` (`0x8046`): use a skill of the bar.
+const CLIENT_USE_SKILL: u16 = 0x8046;
+/// `0x8027`: the same for an attack skill (`docs/port/28-skill-system.md`, the client's messages).
+const CLIENT_USE_ATTACK_SKILL: u16 = 0x8027;
 
 /// `GAME_CMSG_SEND_CHAT_MESSAGE` (`0x8064`): the client speaks - `{agent u32, text String16}`, whose
 /// first unit is the channel (`ASURA/crates/asura-protocol/src/packets.rs`, and
@@ -247,7 +253,10 @@ pub(crate) fn processing_place(header: u16) -> crate::server::world_session_mgr:
         CLIENT_MOVE_TO_COORD
         | CLIENT_MOVE_TO_COORD_WITH_DIR
         | CLIENT_CANCEL_MOVEMENT
-        | CLIENT_LAST_POS_BEFORE_MOVE_CANCELED => ThreadSafe,
+        | CLIENT_LAST_POS_BEFORE_MOVE_CANCELED
+        | CLIENT_ATTACK
+        | CLIENT_USE_SKILL
+        | CLIENT_USE_ATTACK_SKILL => ThreadSafe,
         CLIENT_CHAT_MESSAGE | CLIENT_PARTY_TRAVEL | CLIENT_DISCONNECT | CLIENT_STORE_PREFERENCES => {
             ThreadUnsafe
         }
@@ -344,6 +353,8 @@ pub(crate) struct Connection {
     pub(crate) rbac: std::cell::OnceCell<crate::accounts::rbac::RBACData>,
     /// The lines the throttle counts and the emote that holds the player (`Chat/Rules.rs`).
     pub(crate) speaker: crate::chat::rules::Speaker,
+    /// The agent the client has selected (`Unit::GetTarget`), as its `0x80C1` last named it.
+    pub(crate) selected: Option<u32>,
 }
 
 impl Connection {
@@ -356,6 +367,7 @@ impl Connection {
             security: common::common::AccountTypes::Player,
             rbac: std::cell::OnceCell::new(),
             speaker: crate::chat::rules::Speaker::default(),
+            selected: None,
             moved: false,
             character: None,
             landing: None,
@@ -1145,11 +1157,12 @@ impl WorldSession {
         if ms == 0 {
             return;
         }
-        let elapsed = std::time::Duration::from_millis(u64::from(ms));
-        clock.last_tick += elapsed;
+        clock.last_tick += std::time::Duration::from_millis(u64::from(ms));
         // The map's clock advances every agent by the elapsed time, and **the doorway is decided on the
         // segment the advance walked** - not on a report's - because that is the copy this server
         // believes and the one the client is drawn from (`ASURA/crates/asura-world/src/instance.rs:290-308`).
+        // Its effects, its health and energy, and its fights are the copy's own step
+        // (`RunningCopy::step`).
         let (crossed, mut frames, orders) = self.step_map(state, ms);
         // A client that is not told a walker's next point draws it standing at the last one.
         if !orders.is_empty()
@@ -1157,26 +1170,6 @@ impl WorldSession {
             && let Ok(copy) = copy.lock()
         {
             copy.broadcast(state.player_id(), &orders);
-        }
-        // The body's effects run their time (`Unit::Update` -> `_UpdateSpells`), then it regenerates over
-        // the same time (`Player::Update` -> `Player::RegenerateAll`, `Player.cpp:1801`), and whatever
-        // changed on it - by either or by a command since the last tick - is told
-        // (`Object::BuildValuesUpdate`, sent by the map's update). The others in the copy are told how
-        // the effects show; health and energy only the player itself is told for now.
-        let rules = self.world.body_rules();
-        if let Some((effects, vitals)) = self.with_agent(state, |agent| {
-            agent.update_effects(elapsed);
-            agent.unit.regenerate_all(elapsed, rules);
-            (agent.take_effect_update(), agent.take_vitals_update(rules))
-        }) {
-            frames.extend(effects.own);
-            frames.extend(vitals);
-            if !effects.others.is_empty()
-                && let Some(copy) = self.my_copy(state)
-                && let Ok(copy) = copy.lock()
-            {
-                copy.broadcast(state.player_id(), &effects.others);
-            }
         }
         frames.extend(self.run_emote(state));
         // The tick is periodic, so its report is routine: a `Trace` line, because one line per connection
@@ -1295,6 +1288,10 @@ impl WorldSession {
             // implementation's own (`ASURA/crates/asura-world/src/agent.rs`): `0x803E` asks for
             // a walk, `0x803D` reports where the client is and the direction it is walking in,
             // `0x8028` cancels, and `0x8047` is the stopping point a cancel carries.
+            // A walk of its own ends what the body was doing, and the dead do not walk.
+            (CLIENT_MOVE_TO_COORD | CLIENT_MOVE_TO_COORD_WITH_DIR | CLIENT_CANCEL_MOVEMENT, Phase::Map { .. })
+                if !self.may_walk(state) => {}
+            (CLIENT_LAST_POS_BEFORE_MOVE_CANCELED, Phase::Map { .. }) if self.is_dead(state) => {}
             (CLIENT_MOVE_TO_COORD, Phase::Map { .. }) => {
                 self.end_emote_on_move(state, peer);
                 self.answer_move_to_coord(state, peer, message);
@@ -1333,7 +1330,15 @@ impl WorldSession {
             // because a crossing is decided from the player's own step, not from the touch
             // (`ASURA/crates/asura-world/src/travel.rs:132-169`).
             (CLIENT_TRAVEL_INIT, Phase::Map { load, .. }) => {
+                self.answer_selection(state, message);
                 self.answer_travel_init(state, peer, message, &load.sheet);
+            }
+            // The client attacks, or uses a skill (`game/Handlers/CombatHandler.rs`).
+            (CLIENT_ATTACK, Phase::Map { loaded: true, .. }) => {
+                self.answer_attack(state, peer, message);
+            }
+            (CLIENT_USE_SKILL | CLIENT_USE_ATTACK_SKILL, Phase::Map { loaded: true, .. }) => {
+                self.answer_use_skill(state, peer, message);
             }
             // The client speaks: a line on a channel, or one of the reference's commands
             // (`ASURA/crates/asura-world/src/chat.rs`).
@@ -2622,6 +2627,80 @@ mod tests {
         session.queues.take_outgoing()
     }
 
+    /// A fight as a client asks for it, on the flavor's own world: the Isle with its population, a practice
+    /// target attacked by `0x8026` with the bytes retail's client sent
+    /// (`recordings/client/feature/isle/practice-target.jsonl` seq 125), a skill that is on no bar, and a
+    /// walk, which ends the attack.
+    #[test]
+    fn a_client_attacks_a_practice_target_of_the_isle() {
+        const PACK: &str = "../config/flavors/Vanilla/World";
+        let log = Log::new();
+        let mut prepared = World::new(2);
+        let pack = crate::maps::pack::Pack::load(PACK, &log).expect("the pack");
+        prepared.load_maps(&pack, PACK, &log).expect("the maps");
+        prepared.load_body_rules(PACK, &log).expect("the rules");
+        prepared.load_skills(PACK, &log).expect("the skills");
+        let isle = prepared.maps().iter().find(|map| map.id == 280).expect("the isle").clone();
+        prepared.districts().lock().expect("districts").enter(&isle, 1, 0, 100).expect("a district");
+        let prepared = std::sync::Arc::new(prepared);
+        let copy = prepared.copy(280, 1).expect("the copy");
+        let target = {
+            let copy = copy.lock().expect("the copy");
+            let suits = copy.agent_ids().into_iter().filter_map(|id| copy.body(id));
+            suits.filter(|body| body.combat.respawn_after == Some(30_000)).map(|body| (body.agent_id, body.position)).next()
+        };
+        let (target, at) = target.expect("a practice target");
+        let session = WorldSession::new(Log::new(), &prepared);
+        let mut state = Connection::new();
+        (state.entered, state.id, state.in_world) = (Some((280, 1)), Some((1, 900)), true);
+        let mut body = crate::agents::Agent::new(900, (at.0 + 100.0, at.1), 0, (1.0, 0.0), 288.0);
+        assert!(body.init_for_level(20, prepared.body_rules()));
+        body.unit.take_changes();
+        (body.combat.is_player, body.combat.team) = (true, crate::agents::player::PLAYER_TEAM_TOKEN);
+        body.combat.weapon = crate::combat::damage::Weapon::of(27, &[], &prepared.body_rules().combat);
+        body.combat.weapon.as_mut().expect("a sword").damage = Some((15, 22));
+        let view = crate::districts::PeerView {
+            player_id: 1,
+            agent_id: 900,
+            name: "Fighter".to_string(),
+            account: [1; 16],
+            security: common::common::AccountTypes::Player,
+            standing: crate::districts::Standing { position: at, plane: 0, direction: (1.0, 0.0) },
+            equipped: [0; 9],
+            displayed_rank: 0,
+            map_id: 280,
+            district: 1,
+        };
+        copy.lock().expect("the copy").join(view, std::sync::Arc::clone(&session.queues), Some(body));
+        let headers = || -> Vec<u16> {
+            let frames = session.queues.take_outgoing();
+            frames.iter().map(|frame| u16::from_le_bytes([frame[0], frame[1]])).collect()
+        };
+        let message = |header: u16, fields: &[u32]| -> Vec<u8> {
+            header.to_le_bytes().into_iter().chain(fields.iter().flat_map(|field| field.to_le_bytes())).collect()
+        };
+        let run = |steps: u32| {
+            for _ in 0..steps {
+                let mut copy = copy.lock().expect("the copy");
+                copy.step(std::time::Duration::from_millis(50), &prepared.laws());
+            }
+        };
+
+        session.answer_selection(&mut state, &message(CLIENT_TRAVEL_INIT, &[target, 0]));
+        assert_eq!(state.selected, Some(target));
+        session.answer_attack(&mut state, "test", &message(CLIENT_ATTACK, &[target, 0]));
+        run(13);
+        assert_eq!(headers(), [0x35, 0xA0, 0x9F, 0x9F, 0xCF, 0x9F, 0xA3], "a swing, and its hit");
+        session.answer_use_skill(&mut state, "test", &message(CLIENT_USE_SKILL, &[194, 0, target, 0]));
+        assert_eq!(headers(), [0xE2], "no character has a skill bar yet");
+        assert!(session.may_walk(&state));
+        assert_eq!(headers(), [0x9F], "the walk ends the attack");
+        run(60);
+        assert!(!headers().contains(&0xA0));
+        copy.lock().expect("the copy").kill(900, None, &prepared.laws());
+        assert!(!session.may_walk(&state), "the dead do not walk");
+    }
+
     /// Two players in one outpost copy, with the flavor's own chat rules: what each is told of the other's
     /// lines, against the frames retail sent.
     #[test]
@@ -2643,6 +2722,7 @@ mod tests {
                 agent_id: 0x35,
                 name: name.to_string(),
                 account: [player as u8; 16],
+                security: common::common::AccountTypes::Player,
                 standing: crate::districts::Standing { position: (0.0, 0.0), plane: 0, direction: (1.0, 0.0) },
                 equipped: [0; 9],
                 displayed_rank: 0,

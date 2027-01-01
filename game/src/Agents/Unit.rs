@@ -27,7 +27,7 @@
 //!
 //! A body at 0 health is left at 0 by a change of its maximum: AzerothCore's `SetHealth` keeps a unit
 //! that has just died at 0 (`Unit.cpp:11955-11956`), and a maximum that moves must not raise the dead.
-//! Death itself is a later subject.
+//! Death itself is the running copy's (`Combat/Death.rs`).
 //!
 //! **What a change marks.** AzerothCore's setters write an update field and mark it in the object's
 //! update mask, and the map's next update sends what is marked (`Object::SetUInt32Value`,
@@ -91,8 +91,12 @@ pub struct Unit {
     max_health: u32,
     /// Maximum health before what the body's effects take from it.
     full_max_health: u32,
+    /// What its deaths take from maximum health and energy, in percent.
+    penalty_percent: u32,
     energy: i32,
     max_energy: i32,
+    /// Maximum energy before what its deaths take from it.
+    full_max_energy: i32,
     /// Health regeneration from every source but natural regeneration, in pips: the body's effects.
     health_regeneration: i32,
     /// Energy regeneration in pips: the rules' base, and what a body states on itself later.
@@ -118,8 +122,10 @@ impl Default for Unit {
             health: 1,
             max_health: 1,
             full_max_health: 1,
+            penalty_percent: 0,
             energy: 0,
             max_energy: 0,
+            full_max_energy: 0,
             health_regeneration: 0,
             energy_regeneration: 0,
             told_health_pips: 0,
@@ -213,7 +219,12 @@ impl Unit {
     /// automatic regeneration" (entry 4) - capped after the sum ("the cap is applied after all
     /// calculations are made"). Energy: its pips, capped. Each is applied as an amount per second, and
     /// what falls below a whole point waits for the next step. A change of either sum is marked.
+    ///
+    /// A body at 0 health is dead and regains nothing.
     pub fn regenerate_all(&mut self, diff: Duration, rules: &BodyRules) {
+        if self.health == 0 {
+            return;
+        }
         self.since_health_lost = self.since_health_lost.saturating_add(diff);
         let seconds = diff.as_secs_f32();
 
@@ -327,9 +338,9 @@ impl Unit {
     /// Work out again what the effects come to: their pips, and maximum health from its full value
     /// (AzerothCore's `Unit::UpdateMaxHealth`).
     fn update_from_effects(&mut self) {
-        self.health_regeneration = -i32::try_from(self.effects.degeneration_pips()).unwrap_or(i32::MAX);
-        let lost = self.effects.maximum_health_lost(self.full_max_health);
-        self.put_max_health(self.full_max_health.saturating_sub(lost));
+        self.health_regeneration = self.effects.health_pips();
+        let whole = u64::from(self.full_max_health) * u64::from(100 - self.penalty_percent) / 100;
+        self.put_max_health(self.effects.maximum_health(u32::try_from(whole).unwrap_or(u32::MAX)));
     }
 
     fn put_max_health(&mut self, value: u32) {
@@ -394,13 +405,84 @@ impl Unit {
     /// which does not move current energy ("Overcast has no effect on your available energy unless
     /// your post-overcast maximum energy is less than your current energy", entry 9), is its own
     /// subject and does not come through here.
+    ///
+    /// The value is the maximum without what the body's deaths take; that is taken from it.
     pub fn set_max_energy(&mut self, value: i32) {
+        self.full_max_energy = value;
+        self.put_max_energy();
+    }
+
+    fn put_max_energy(&mut self) {
+        let value = self.full_max_energy * (100 - self.penalty_percent as i32) / 100;
         let change = value.saturating_sub(self.max_energy);
         if change != 0 {
             self.changes.insert(UnitChanges::MAX_ENERGY);
         }
         self.max_energy = value;
         self.energy = self.energy.saturating_add(change).min(self.max_energy);
+    }
+
+    /// What the body's deaths take from its maximum health and energy, in percent.
+    pub fn penalty_percent(&self) -> u32 {
+        self.penalty_percent
+    }
+
+    /// Put the death penalty at a percentage, and both maximums with it.
+    pub fn set_penalty(&mut self, percent: u32) {
+        self.penalty_percent = percent.min(99);
+        self.update_from_effects();
+        self.put_max_energy();
+    }
+
+    /// Lose health to a hit, and answer how much there was to lose. Unmarked: the message of the hit
+    /// carries the loss, and the client takes it from there (`0x00A3`, `docs/port/09-parity-audit.md`).
+    pub fn lose_health(&mut self, points: u32) -> u32 {
+        let lost = points.min(self.health);
+        if lost > 0 {
+            self.since_health_lost = Duration::ZERO;
+        }
+        self.health -= lost;
+        lost
+    }
+
+    /// Gain health from a heal, and answer how much there was room for. Unmarked, as `lose_health`. A
+    /// body at 0 gains nothing.
+    pub fn gain_health(&mut self, points: u32) -> u32 {
+        if self.health == 0 {
+            return 0;
+        }
+        let gained = points.min(self.max_health - self.health);
+        self.health += gained;
+        gained
+    }
+
+    /// Spend energy on a skill, when there is enough. Unmarked: the message of the skill carries it
+    /// (notice 62).
+    pub fn spend_energy(&mut self, cost: u32) -> bool {
+        let cost = i32::try_from(cost).unwrap_or(i32::MAX);
+        if cost > self.energy.max(0) {
+            return false;
+        }
+        self.energy -= cost;
+        true
+    }
+
+    /// Nothing left and nothing coming: what a death does to a body.
+    pub fn empty(&mut self) {
+        (self.health, self.energy) = (0, 0);
+        (self.health_remainder, self.energy_remainder) = (0.0, 0.0);
+        (self.told_health_pips, self.told_energy_pips) = (0, 0);
+        self.changes = UnitChanges::default();
+    }
+
+    /// Alive again, with a part of its health and energy, in percent of the maximums. Its energy rate is
+    /// marked.
+    pub fn fill(&mut self, health_percent: u32, energy_percent: u32) {
+        self.health = u32::try_from(u64::from(self.max_health) * u64::from(health_percent) / 100)
+            .unwrap_or(self.max_health)
+            .clamp(1, self.max_health);
+        self.energy = self.max_energy.max(0) * energy_percent.min(100) as i32 / 100;
+        self.since_health_lost = Duration::ZERO;
     }
 
     /// Add or take energy, and answer what actually changed. A gain stops at the maximum and is applied

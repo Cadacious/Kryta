@@ -58,6 +58,12 @@ pub struct Definition {
     pub health: Option<i32>,
     /// A maximum Energy a source states for the body, in place of the base.
     pub energy: Option<i32>,
+    /// Its armor, where a source states it; otherwise its level's (`Combat/Damage.rs`).
+    pub armor: Option<u32>,
+    /// The least and the most its attacks roll, where a source states it; otherwise its weapon's.
+    pub damage: Option<(u32, u32)>,
+    /// How long after its death it is back, in milliseconds; without it, it stays dead.
+    pub respawn_after_ms: Option<u32>,
 }
 
 /// How a gadget model is declared to a connection.
@@ -257,7 +263,7 @@ impl Population {
 
         let mut definitions = Vec::new();
         for (index, row) in top.list("definitions")?.iter().enumerate() {
-            let row = Fields::new(
+            let row = Fields::with(
                 row,
                 &format!("definitions[{index}]"),
                 &[
@@ -275,6 +281,7 @@ impl Population {
                     "energy",
                     "recorded",
                 ],
+                &["armor", "damage", "respawn_after_ms"],
             )?;
             row.text("recorded")?;
             let id = row.u32("id")?;
@@ -294,6 +301,16 @@ impl Population {
                 model_files: row.dwords("model_files")?,
                 health: row.optional_i32("health")?,
                 energy: row.optional_i32("energy")?,
+                armor: row.stated("armor").then(|| row.u32("armor")).transpose()?,
+                damage: match row.stated("damage").then(|| row.dwords("damage")).transpose()?.as_deref() {
+                    None => None,
+                    Some([low, high]) if low <= high => Some((*low, *high)),
+                    Some(_) => return Err(format!("{}.damage is not a least and a most", row.at)),
+                },
+                respawn_after_ms: row
+                    .stated("respawn_after_ms")
+                    .then(|| row.u32("respawn_after_ms"))
+                    .transpose()?,
             });
         }
 
@@ -575,11 +592,16 @@ struct Fields<'a> {
 
 impl<'a> Fields<'a> {
     fn new(value: &'a Value, at: &str, known: &[&str]) -> Result<Self, String> {
+        Self::with(value, at, known, &[])
+    }
+
+    /// The same, with fields a row may leave out.
+    fn with(value: &'a Value, at: &str, known: &[&str], optional: &[&str]) -> Result<Self, String> {
         let map = value
             .as_object()
             .ok_or_else(|| format!("{at} is not an object"))?;
         for key in map.keys() {
-            if !known.contains(&key.as_str()) {
+            if !known.contains(&key.as_str()) && !optional.contains(&key.as_str()) {
                 return Err(format!("{at} has a field it does not know: {key}"));
             }
         }
@@ -592,6 +614,11 @@ impl<'a> Fields<'a> {
             map,
             at: at.to_owned(),
         })
+    }
+
+    /// Whether the row states an optional field.
+    fn stated(&self, key: &str) -> bool {
+        self.map.get(key).is_some_and(|value| !value.is_null())
     }
 
     fn value(&self, key: &str) -> &'a Value {

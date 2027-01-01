@@ -286,7 +286,7 @@ is this tree's row; the meaning is the source's.
 | what | message | fields |
 |---|---|---|
 | use a skill | `0x8046` | skill, copy, target, call |
-| use an attack skill | `0x8027`, unnamed in the table | Rurik and the client research read it as skill, copy, target, call; the table's row puts an agent first |
+| use an attack skill | `0x8027`, unnamed in the table | skill, copy, target, call (`recordings/client/feature/isle/master-of-damage.jsonl` seq 45, 85, 108), as Rurik and the client research read it |
 | attack | `0x8026` | target, call |
 | cancel | `0x8028`, which the table names `GAME_CMSG_CANCEL_MOVEMENT` and this tree handles for movement | none |
 | drop a maintained enchantment | `0x8029` | the enchantment's handle |
@@ -395,7 +395,7 @@ recordings. Whether the two sets of recordings are separate was not established.
 | 4 | the two agents of `0x00A0` and `0x00A3` | Headquarter, GWLP:R, entice's interface: target, then caster. Rurik: for kinds 60, 50 and 4 the first agent is the one that acts, and for kinds 16, 17, 20, 38 and 55 it is the one that receives. Py4GW's listener notes the same swap | Rurik |
 | 5 | who is told | the client research, recorded: the bar's owner gets the bar and effect messages, others the general notice and the state word. Preforged and aeratemark's fork send to everyone in the copy | the client research |
 | 6 | `0x00A7` | Rurik sends it as a projectile's arrival (shooter, handle, damage type) and the client research reads it so. This tree's own evidence for the row describes a walking-time message | not settled |
-| 7 | the fields of `0x8027` | the table's row puts an agent first; Rurik and the client research read it as skill, copy, target, call. Rurik: "the discriminator is inferred, not proven" | the recording |
+| 7 | the fields of `0x8027` | **settled:** skill, copy, target, call (`master-of-damage.jsonl` seq 45, 85, 108) | none |
 | 8 | the aftercast of ranged attacks | 17 bow and spear attacks carry 0.6, 1.0 or 1.5 at +0x40 where the wiki says none. Rurik: what the field holds there is "not found" | not settled |
 
 ### What no source has recorded

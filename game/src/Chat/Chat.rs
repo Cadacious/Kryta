@@ -28,6 +28,11 @@ use crate::agents::Agent;
 use crate::chat::language;
 use crate::world::World;
 
+/// What a command does to the selected body: the copy, the speaker's agent id, the selected one's, and the
+/// world's rules.
+pub type SelectedBody<'w> =
+    dyn FnMut(&mut crate::districts::RunningCopy, u32, u32, &crate::combat::Laws<'_>) + 'w;
+
 /// What a command needs from the speaker's session.
 ///
 /// AzerothCore reaches these through `m_session`: `GetSecurity` (`WorldSession.h:490`),
@@ -59,6 +64,12 @@ pub trait ChatSession {
     fn whisper(&mut self, text: &str);
     /// Run `work` on the speaking player's body; `false` when the session has none.
     fn with_player(&mut self, work: &mut dyn FnMut(&mut Agent)) -> bool;
+    /// Run `work` on the running copy the player is in, with the player's own body and the selected one -
+    /// its own when nothing is selected (`getSelectedUnit`, `Chat.cpp:395-406`); `false` when the player is
+    /// in no copy.
+    fn with_selected_body(&mut self, _work: &mut SelectedBody<'_>) -> bool {
+        false
+    }
     /// Send whole frames to this session's client.
     fn send_frames(&mut self, frames: Vec<Vec<u8>>, what: &str);
     /// Start a transfer to the map a player typed (the travel family's own machinery).
@@ -225,6 +236,32 @@ impl<'a> ChatHandler<'a> {
             Some(session) => session.with_player(work),
             None => false,
         }
+    }
+
+    /// Run `work` on the copy, the speaker's body and the selected one, when the speaker may: a player of a
+    /// higher level is refused (`HasLowerSecurity`). Answers what `work` did, `None` when it did not run and
+    /// the speaker was told why.
+    pub fn with_selected_body<T>(
+        &mut self,
+        work: impl FnOnce(&mut crate::districts::RunningCopy, u32, u32, &crate::combat::Laws<'_>) -> T,
+    ) -> Option<T> {
+        let mine = self.session().map(|session| session.security());
+        let (mut work, mut answer, mut higher) = (Some(work), None, false);
+        if let Some(session) = self.session() {
+            session.with_selected_body(&mut |copy, me, target, laws| {
+                higher = me != target && copy.security_of(target) > mine;
+                if let Some(work) = work.take_if(|_| !higher) {
+                    answer = Some(work(copy, me, target, laws));
+                }
+            });
+        }
+        if answer.is_none() {
+            self.send_error_message(match higher {
+                true => language::LANG_YOURS_SECURITY_IS_LOW,
+                false => language::LANG_SELECT_CHAR_OR_CREATURE,
+            });
+        }
+        answer
     }
 
     /// The selected player's security level, for `HasLowerSecurity(target)`. The selection is the

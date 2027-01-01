@@ -12,9 +12,19 @@
       "help": "<c=@Label>Syntax:</c> /announce $message\r\n\r\nSend $message to every player in a map, as the server. It can hold markup: <quote=30><c=#FFD373>gold</c> or <b>bold."
     },
     {
+      "name": "combatstop",
+      "security": 2,
+      "help": "<c=@Label>Syntax:</c> /combatstop\r\n\r\nThe selected character or creature stops attacking and using a skill. If nothing is selected, you do."
+    },
+    {
       "name": "commands",
       "security": 0,
       "help": "<c=@Label>Syntax:</c> /commands\r\n\r\nDisplay a list of available commands for your account level."
+    },
+    {
+      "name": "damage",
+      "security": 2,
+      "help": "<c=@Label>Syntax:</c> /damage #amount [pct]\r\n\r\nTake #amount health from the selected character or creature, or that percent of its maximum. If nothing is selected, from yourself."
     },
     {
       "name": "debug",
@@ -42,14 +52,19 @@
       "help": "<c=@Label>Syntax:</c> /debug walk stop\r\n\r\nEnd the recording, and say what it counted and which file it is in."
     },
     {
+      "name": "die",
+      "security": 2,
+      "help": "<c=@Label>Syntax:</c> /die\r\n\r\nKill the selected character or creature. If nothing is selected, it will kill you."
+    },
+    {
       "name": "effect",
       "security": 2,
-      "help": "<c=@Label>Syntax:</c> /effect #skillid\r\n\r\nAdd the effect of skill #skillid to the selected player. If no player is selected, to yourself.\r\nConditions: 478 Bleeding, 479 Blind, 480 Burning, 481 Crippled, 482 Deep Wound, 483 Disease, 484 Poison, 485 Dazed, 486 Weakness, 2077 Cracked Armor."
+      "help": "<c=@Label>Syntax:</c> /effect #skillid\r\n\r\nAdd the effect of skill #skillid to the selected character or creature. If nothing is selected, to yourself.\r\nConditions: 478 Bleeding, 479 Blind, 480 Burning, 481 Crippled, 482 Deep Wound, 483 Disease, 484 Poison, 485 Dazed, 486 Weakness, 2077 Cracked Armor."
     },
     {
       "name": "effect remove",
       "security": 2,
-      "help": "<c=@Label>Syntax:</c> /effect remove #skillid\r\n\r\nRemove the effect of skill #skillid from the selected player. If no player is selected, from yourself. /effect remove all removes every effect."
+      "help": "<c=@Label>Syntax:</c> /effect remove #skillid\r\n\r\nRemove the effect of skill #skillid from the selected character or creature. If nothing is selected, from yourself. /effect remove all removes every effect."
     },
     {
       "name": "help",
@@ -122,6 +137,11 @@
       "help": "<c=@Label>Syntax:</c> /p $message\r\n\r\nSay $message on Team chat."
     },
     {
+      "name": "revive",
+      "security": 2,
+      "help": "<c=@Label>Syntax:</c> /revive\r\n\r\nRevive the selected character or creature, where it comes back on its map. If nothing is selected, it will revive you."
+    },
+    {
       "name": "server",
       "security": 3,
       "help": "<c=@Label>Syntax:</c> /server $subcommand\nType /server to see the list of possible subcommands or /help server $subcommand to see info on subcommands"
@@ -140,6 +160,16 @@
       "name": "server restart",
       "security": 3,
       "help": "<c=@Label>Syntax:</c> /server restart\r\n\r\nStop the world now with exit code 2, so the supervisor starts it again."
+    },
+    {
+      "name": "skill",
+      "security": 2,
+      "help": "<c=@Label>Syntax:</c> /skill #skillid\r\n\r\nUse skill #skillid on the selected character or creature. If nothing is selected, on yourself."
+    },
+    {
+      "name": "skill back",
+      "security": 2,
+      "help": "<c=@Label>Syntax:</c> /skill back #skillid\r\n\r\nThe selected character or creature uses skill #skillid on you."
     },
     {
       "name": "stuck",
@@ -164,7 +194,7 @@
     {
       "name": "tp",
       "security": 0,
-      "help": "<c=@Label>Syntax:</c> /tp #map or /tp $name\r\n\r\nTravel to a map by its number, its name or a synonym. /maps lists them."
+      "help": "<c=@Label>Syntax:</c> /tp #map or /tp $name\r\n\r\nTravel to a map by its number, its name or a synonym. A part of a name is enough. /maps lists them."
     },
     {
       "name": "tr",

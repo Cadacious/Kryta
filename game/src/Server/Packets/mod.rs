@@ -10,6 +10,10 @@ pub mod agent_packets;
 pub mod character_packets;
 #[path = "ChatPackets.rs"]
 pub mod chat_packets;
+#[path = "CombatPackets.rs"]
+pub mod combat_packets;
+#[path = "DeathPackets.rs"]
+pub mod death_packets;
 #[path = "InstancePackets.rs"]
 pub mod instance_packets;
 #[path = "ItemPackets.rs"]
@@ -20,6 +24,8 @@ pub mod misc_packets;
 pub mod npc_packets;
 #[path = "PartyPackets.rs"]
 pub mod party_packets;
+#[path = "SkillPackets.rs"]
+pub mod skill_packets;
 #[path = "TitlePackets.rs"]
 pub mod title_packets;
 

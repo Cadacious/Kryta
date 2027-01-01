@@ -11,16 +11,16 @@
 //! are JSON files in the flavor's world pack rather than database rows (`AGENTS.md` rule 7), and each is
 //! one table for every body - player, hero, henchman, foe - with a body that differs stating its own.
 //!
-//! The three files, each the generalities of one feature:
+//! The six files, each the generalities of one feature:
 //!
 //! - `health-rules.json`: base maximum health by level, the pip and its caps, natural regeneration;
 //! - `energy-rules.json`: base maximum energy and regeneration, the pip and its caps, overcast recovery;
-//! - `hard-mode-rules.json`: what hard mode changes while a party is in it.
+//! - `hard-mode-rules.json`: what hard mode changes while a party is in it;
+//! - `combat-rules.json`, `death-rules.json` and `movement-rules.json`: read by `Combat/Rules.rs`.
 //!
 //! A file that is missing, is not JSON, lacks a value or states one that cannot be stops the world at
 //! start-up, naming the file and the value, as AzerothCore's loaders refuse a table they cannot use.
-//! Nothing reads these rules during play yet: health and energy on the body are the next step
-//! (`docs/port/34-world-simulation.md`).
+//! Hard mode's are the ones nothing reads during play yet (`docs/port/34-world-simulation.md`).
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -35,7 +35,7 @@ pub const ENERGY_RULES_FILE: &str = "energy-rules.json";
 /// See [`HEALTH_RULES_FILE`].
 pub const HARD_MODE_RULES_FILE: &str = "hard-mode-rules.json";
 
-/// The three rule sets, together: what the world holds.
+/// The six rule sets, together: what the world holds.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct BodyRules {
     /// `health-rules.json`.
@@ -44,16 +44,25 @@ pub struct BodyRules {
     pub energy: EnergyRules,
     /// `hard-mode-rules.json`.
     pub hard_mode: HardModeRules,
+    /// `combat-rules.json` (`Combat/Rules.rs`).
+    pub combat: crate::combat::rules::CombatRules,
+    /// `death-rules.json`.
+    pub death: crate::combat::rules::DeathRules,
+    /// `movement-rules.json`.
+    pub movement: crate::combat::rules::MovementRules,
 }
 
 impl BodyRules {
-    /// Read the three files from a world pack folder.
+    /// Read the six files from a world pack folder.
     pub fn load(world_pack: impl AsRef<Path>) -> Result<Self, String> {
         let folder = world_pack.as_ref();
         Ok(Self {
             health: HealthRules::load(folder.join(HEALTH_RULES_FILE))?,
             energy: EnergyRules::load(folder.join(ENERGY_RULES_FILE))?,
             hard_mode: HardModeRules::load(folder.join(HARD_MODE_RULES_FILE))?,
+            combat: crate::combat::rules::CombatRules::load(folder)?,
+            death: crate::combat::rules::DeathRules::load(folder)?,
+            movement: crate::combat::rules::MovementRules::load(folder)?,
         })
     }
 }
@@ -328,12 +337,12 @@ fn shifts(path: &Path, levels: &Record<'_>, table: &str) -> Result<Vec<LevelShif
 }
 
 /// Read a file, naming it in the refusal.
-fn read(path: &Path) -> Result<Document, String> {
+pub(crate) fn read(path: &Path) -> Result<Document, String> {
     Document::read(path).map_err(|error| error.to_string())
 }
 
 /// A value a rule cannot be without, as a number of the type asked for.
-fn number<T: FromStr>(record: &Record<'_>, field: &str) -> Result<T, String> {
+pub(crate) fn number<T: FromStr>(record: &Record<'_>, field: &str) -> Result<T, String> {
     let text = record.required(field)?;
     text.parse::<T>().map_err(|_| {
         format!(
@@ -344,7 +353,7 @@ fn number<T: FromStr>(record: &Record<'_>, field: &str) -> Result<T, String> {
 }
 
 /// A number that cannot be below zero.
-fn not_negative(record: &Record<'_>, field: &str) -> Result<f32, String> {
+pub(crate) fn not_negative(record: &Record<'_>, field: &str) -> Result<f32, String> {
     let value: f32 = number(record, field)?;
     if !value.is_finite() || value < 0.0 {
         return Err(format!(
@@ -356,7 +365,7 @@ fn not_negative(record: &Record<'_>, field: &str) -> Result<f32, String> {
 }
 
 /// A number that must be above zero: a rate or a period a rule divides by.
-fn positive(record: &Record<'_>, field: &str) -> Result<f32, String> {
+pub(crate) fn positive(record: &Record<'_>, field: &str) -> Result<f32, String> {
     let value = not_negative(record, field)?;
     if value == 0.0 {
         return Err(format!(
@@ -368,7 +377,7 @@ fn positive(record: &Record<'_>, field: &str) -> Result<f32, String> {
 }
 
 /// A refusal that names the file and where in it.
-fn refusal(path: &Path, at: &str, what: &str) -> String {
+pub(crate) fn refusal(path: &Path, at: &str, what: &str) -> String {
     format!("> Config: {} in {} {what}", at, path.display())
 }
 
