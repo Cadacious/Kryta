@@ -3809,7 +3809,7 @@ Logger.root = 6,Console
             instance_packets::instance_load_head(),
             instance_packets::instance_player_data_start(),
             instance_packets::instance_load_player_name("Travelled One"),
-            instance_packets::instance_load_info(1, 148, 1, 3, 2, 0),
+            instance_packets::instance_load_info(1, 148, 0, 3, 2, 0),
         ];
         expected.extend(grid);
         expected.extend(table.frames());
