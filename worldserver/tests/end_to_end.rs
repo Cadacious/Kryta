@@ -689,8 +689,8 @@ fn an_end_to_end_creation_and_load_against_the_live_program() {
         );
         assert_eq!(
             &block[name_at + name_size..name_at + name_size + 16],
-            instance_packets::instance_load_info(1, 148, 1, 1, 0, 0).as_slice(),
-            "the instance's record: map 148, the explorable byte 1 the reference hardcodes, district 1"
+            instance_packets::instance_load_info(1, 148, 0, 1, 0, 0).as_slice(),
+            "the instance's record: map 148, not explorable, district 1"
         );
         // And the grid: the announcement, then one slice of the compressed bands - every band empty,
         // which is what a character that has explored nothing has.
@@ -1232,8 +1232,7 @@ fn an_end_to_end_creation_and_load_against_the_live_program() {
         // walk's stop, the redirect, the map update in its twelve-byte form, and the travelling body
         // withdrawn - its party size, its party, the player and the agent.
         //
-        // Read as one block rather than by the frame walker, because `0x0099`'s table row is its
-        // five-byte form and this answer carries the twelve-byte one; the sizes are the table's own.
+        // Read as one block, by the sizes the table's rows give.
         let mut travel = vec![0u8; 9];
         travel[0..2].copy_from_slice(&0x80B1u16.to_le_bytes());
         travel[2..4].copy_from_slice(&148u16.to_le_bytes());
@@ -1243,7 +1242,7 @@ fn an_end_to_end_creation_and_load_against_the_live_program() {
         travel[8] = 0;
         sending.apply(&mut travel);
         stream.write_all(&travel).expect("the travel request");
-        let sizes = [10usize, 6, 46, 12, 5, 6, 6, 6];
+        let sizes = [10usize, 6, 39, 5, 5, 6, 6, 6];
         let mut redirect = Vec::new();
         let mut headers = Vec::new();
         for size in sizes {
@@ -1267,12 +1266,11 @@ fn an_end_to_end_creation_and_load_against_the_live_program() {
             vec![0x00F1, 0x0028, 0x01A6, 0x0099, 0x00B0, 0x00B1, 0x005A, 0x0021],
             "the redirect's eight frames, in the working implementation's order"
         );
-        // The twelve-byte map update names the map the client is being sent to: the effect, the stop
-        // and the redirect come first (10 + 6 + 46 bytes), then its header, the upper half of its
-        // four-byte game header, and the map.
+        // The map update names the map the client is being sent to: the effect, the stop and the
+        // redirect come first (10 + 6 + 39 bytes), then its header and the map.
         assert_eq!(
-            &redirect[66..70],
-            &148u32.to_le_bytes(),
+            &redirect[57..59],
+            &148u16.to_le_bytes(),
             "the redirect's map update names map 148"
         );
 
@@ -1464,8 +1462,8 @@ fn a_second_outpost_loads_with_its_own_file_id_and_a_point_of_its_own_list() {
         );
         assert_eq!(
             block[record_at + 8],
-            1,
-            "and the explorable byte the reference hardcodes"
+            0,
+            "and an outpost is not explorable, as retail sends it"
         );
         // The instance table closes the block: `u8` count and six bytes a pair, fifteen to a batch.
         let table_start = block_bytes - table_bytes;
@@ -1993,19 +1991,15 @@ fn a_step_through_ascalon_citys_arch_crosses_to_lakeside_county() {
         while let Ok(line) = lines.try_recv() {
             println!("world> {line}");
         }
-        // The redirect is read by hand, the way GWPS's own build frames it: `0x01A6` is 46 bytes (a
-        // two-byte header, host[24] and five dwords) and the `0x0099` after it is twelve
-        // (`ASURA/crates/asura-world/tests/load.rs:1082-1110`, `read_redirect`). The table's own walker
-        // cannot split them, which is what `0099`'s five-byte login row is about.
-
+        // The redirect is read by hand: `0x01A6` is 39 bytes (a two-byte header, host[24], then dword,
+        // byte, word, byte, dword, byte) and the `0x0099` after it is the same five bytes as at login.
         let at = plain
             .windows(2)
             .position(|window| window == [0xA6, 0x01])
             .expect("the redirect is in the crossing's answer");
-        let transfer = &plain[at..at + 46];
-        let update = &plain[at + 46..at + 58];
+        let transfer = &plain[at..at + 39];
+        let update = &plain[at + 39..at + 44];
         assert_eq!(&update[0..2], &[0x99, 0x00], "the map update follows the redirect");
-        assert_eq!(update.len(), 12, "the redirect form is twelve bytes");
         // The four frames after the pair are in the stream whether or not the table's walker can split
         // them: the party size, the party, the player withdrawn and its agent removed
         // (`ASURA/crates/asura-world/src/travel.rs:498-518`).
@@ -2018,11 +2012,12 @@ fn a_step_through_ascalon_citys_arch_crosses_to_lakeside_county() {
         let dword = |at: usize, bytes: &[u8]| {
             u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]])
         };
+        let word = |at: usize, bytes: &[u8]| u16::from_le_bytes([bytes[at], bytes[at + 1]]);
         let player_token = dword(34, transfer);
         assert_ne!(player_token, 0, "a token to reconnect with");
-        assert_eq!(dword(38, transfer), 0, "is_explorable: ASURA's default 0");
-        assert_eq!(dword(42, transfer), TO, "the redirect names the map the arch leads to");
-        assert_eq!(dword(4, update), TO, "and the map update agrees");
+        assert_eq!(transfer[33], 0, "is_explorable: ASURA's default 0");
+        assert_eq!(u32::from(word(31, transfer)), TO, "the redirect names the map the arch leads to");
+        assert_eq!(u32::from(word(2, update)), TO, "and the map update agrees");
         println!("the redirect carries map {TO} and token 0x{player_token:08X}");
 
         // The connection the client opens next, exactly as the client does it: the same world, the

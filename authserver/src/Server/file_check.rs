@@ -159,4 +159,15 @@ mod tests {
         let error = payload("request", "01 0").unwrap_err();
         assert!(error.to_string().contains("odd number"), "{error}");
     }
+
+
+    /// The seven file ids a build 39167 client accepts (`docs/evidence/client-protocol.md` section 7).
+    #[test]
+    fn the_answer_names_build_39167s_files() {
+        let words: Vec<u32> = shipped().answer()[4..]
+            .chunks_exact(4)
+            .map(|word| u32::from_le_bytes([word[0], word[1], word[2], word[3]]))
+            .collect();
+        assert_eq!(words, [0x5F7AB, 0x5E716, 0x5439C, 0x5F7B6, 0x5F7B7, 0, 0x5FA9B]);
+    }
 }
