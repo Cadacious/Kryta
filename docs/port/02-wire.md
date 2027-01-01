@@ -189,7 +189,7 @@ One block, in this order, ported from the working implementation's own
 | 4 | `0x001B` | the item stream ends |
 | 5 | `0x000F` x9 | the account features: (1,10), (99,3), (100,5), (101,5,5), (102,2,2), (111,1), (124,1), (125,1), (131,1) |
 | 6 | `0x0094` | five counted lists: missions, bonuses, the same two in hard mode at their full 31 zero words, and the reached instances |
-| 7 | `0x00F2` | the team token, `0xBAADF00D` |
+| 7 | `0x00F2` | the team token, `play` (`0x706C6179`, as retail sends it; `recordings/client/feature/isle/arrive-and-tour.jsonl` seq 921) |
 | 8 | `0x0037` | attribute points: 50 unspent, 50 spent |
 | 9 | `0x00B7` | the agent and its professions |
 | 10 | `0x00B6` | the unlocked-profession bitmap |
