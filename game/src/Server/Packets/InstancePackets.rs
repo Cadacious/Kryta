@@ -88,21 +88,21 @@ pub const PLAYER_CREATE: u16 = 0x0059;
 /// count}` (`ASURA/crates/asura-protocol/src/game/mod.rs:90-96`, `map_init_start`).
 pub const MAP_INIT_START: u16 = 0x008B;
 
-/// `GAME_SMSG_CARTOGRAPHY_DATA` (`0x008A`, 262 bytes): one slice of the exploration grid - a `u16` count
-/// and the fixed 64-dword array (`ASURA/crates/asura-protocol/src/game/mod.rs:97-112`).
+/// `GAME_SMSG_CARTOGRAPHY_DATA` (`0x008A`): one slice of the exploration grid - a `u16` count and that
+/// many dwords, at most 64 (`ASURA/crates/asura-protocol/src/game/mod.rs:97-112`).
 ///
-/// The shape is the one this client frames to, and it is not the one a capture shows: a live capture
-/// reports the same message at 132 bytes with a `u32` count, and a server that sent *that* shape got
-/// `007` at map load from this client, measured 2026-10-30
-/// (`ASURA/crates/asura-protocol/src/game/mod.rs:99-106`). The table's own field list settles it: the
-/// row's `Array32` is 64 long, so the message is a `u16` count and 256 bytes.
+/// A capture reports the client's own struct, with a `u32` count, and a server that sent *that* shape
+/// got `007` at map load, measured 2026-10-30 (`ASURA/crates/asura-protocol/src/game/mod.rs:99-106`).
+/// The wire count is a `u16`, as for every counted array.
+/// Retail counts fewer than 64 (`recordings/client/feature/isle/arrive-and-tour.jsonl` seq 955 counts
+/// 21). That record is the client's struct, so it does not show the bytes on the wire.
 pub const CARTOGRAPHY_DATA: u16 = 0x008A;
 
-/// The dwords one [`CARTOGRAPHY_DATA`] message carries: the packet table's own `Array32` length
+/// The most dwords one [`CARTOGRAPHY_DATA`] message carries: the packet table's own `Array32` length
 /// (`ASURA/crates/asura-protocol/src/game/mod.rs:110`).
 pub const CARTOGRAPHY_DATA_SLOTS: usize = 64;
 
-/// The blob bytes one [`CARTOGRAPHY_DATA`] message carries.
+/// The most blob bytes one [`CARTOGRAPHY_DATA`] message carries.
 pub const CARTOGRAPHY_DATA_BYTES: usize = CARTOGRAPHY_DATA_SLOTS * 4;
 
 /// `GAME_SMSG_INSTANCE_TABLE` (`0x01A0`): one batch of the destinations a client can resolve - a `u8`
@@ -161,11 +161,9 @@ pub fn instance_load_player_name(name: &str) -> Vec<u8> {
 /// (`recordings/client/feature/vitals/retail-map-change.jsonl` seq 71, 953, 938; 1274, 2267, 2252).
 /// The parameter keeps the reference's name, `agent`.
 ///
-/// The explorable byte is **1 for every load**, which is what the reference sends: it hardcodes 1 with
-/// the comment `// what to put here?` (`ASURA/crates/asura-protocol/src/game/mod.rs:530-534`,
-/// `instance_load_info`; its only caller passes 1, `ASURA/crates/asura-world/src/map.rs:34-42`). It is
-/// a parameter here for the same reason it is one there, and the one caller outside tests
-/// (`WorldSession::converse`) passes 1.
+/// The explorable byte is the map's own kind, 1 for an explorable and 0 for an outpost, which is
+/// what the retail recordings carry (`WorldSession::converse` cites them). A mission shares its
+/// outpost's map number and records 1; this world hosts no mission instances.
 pub fn instance_load_info(
     agent: u32,
     map_id: u16,
@@ -273,25 +271,18 @@ pub fn map_init_start(dims_x: u32, dims_y: u32, byte_count: u32) -> Vec<u8> {
     frame(MAP_INIT_START, &body)
 }
 
-/// `0x008A`: one slice of the compressed grid - a `u16` count of the dwords that arrived, then the
-/// fixed 64-dword array, zero past the slice.
+/// `0x008A`: one slice of the compressed grid - a `u16` count of dwords, then that many dwords.
 ///
-/// `ASURA/crates/asura-protocol/src/game/mod.rs:914`, `cartography_data`, which is the shape this
-/// client frames to (see the constant above).
+/// The fields are `ASURA/crates/asura-protocol/src/game/mod.rs:914`, `cartography_data`. ASURA pads the
+/// array to 64; the table's `Array32` is counted (`shared/src/Packets/Frame.rs`), so the padding was
+/// read as further messages (header `0x0000`, a trade request).
 pub fn cartography_data(blob: &[u8]) -> Vec<u8> {
     let bytes = &blob[..blob.len().min(CARTOGRAPHY_DATA_BYTES)];
-    let mut body = Vec::with_capacity(2 + CARTOGRAPHY_DATA_BYTES);
-    body.extend_from_slice(&(bytes.len().div_ceil(4) as u16).to_le_bytes());
-    for slot in 0..CARTOGRAPHY_DATA_SLOTS {
-        let at = slot * 4;
-        let mut word = [0u8; 4];
-        for (index, byte) in word.iter_mut().enumerate() {
-            if let Some(source) = bytes.get(at + index) {
-                *byte = *source;
-            }
-        }
-        body.extend_from_slice(&word);
-    }
+    let dwords = bytes.len().div_ceil(4);
+    let mut body = Vec::with_capacity(2 + dwords * 4);
+    body.extend_from_slice(&(dwords as u16).to_le_bytes());
+    body.extend_from_slice(bytes);
+    body.resize(2 + dwords * 4, 0);
     frame(CARTOGRAPHY_DATA, &body)
 }
 
@@ -389,24 +380,19 @@ mod tests {
         assert_eq!(&frame[10..14], &16u32.to_le_bytes(), "the byte count");
     }
 
-    /// A slice is the `u16` count, the fixed 64-dword array and nothing else: 260 bytes, which is what
-    /// the working implementation's own test asserts (`ASURA/crates/asura-world/src/cartography.rs:198-217`).
+    /// A slice is the `u16` count, the dwords it counts and nothing else.
     #[test]
-    fn a_grid_slice_is_the_count_and_the_fixed_array() {
+    fn a_grid_slice_is_the_count_and_its_dwords() {
         let blob = vec![0u8; 16];
         let frame = cartography_data(&blob);
-        assert_eq!(frame.len(), 2 + 2 + CARTOGRAPHY_DATA_BYTES);
+        assert_eq!(frame.len(), 2 + 2 + 16);
         assert_eq!(&frame[..2], &[0x8A, 0x00]);
         assert_eq!(
             u16::from_le_bytes([frame[2], frame[3]]),
             4,
             "four dwords arrived"
         );
-        assert_eq!(&frame[4..4 + 16], &blob[..], "the slice");
-        assert!(
-            frame[4 + 16..].iter().all(|byte| *byte == 0),
-            "the rest of the fixed array is zero"
-        );
+        assert_eq!(&frame[4..], &blob[..], "the slice and no more");
     }
 
     /// A slice longer than the array is cut to it, and one that does not end on a dword still counts
@@ -418,7 +404,7 @@ mod tests {
         assert_eq!(u16::from_le_bytes([frame[2], frame[3]]), 64);
         let odd = cartography_data(&[1, 2, 3]);
         assert_eq!(u16::from_le_bytes([odd[2], odd[3]]), 1, "three bytes, one dword");
-        assert_eq!(&odd[4..8], &[1, 2, 3, 0], "padded inside the dword");
+        assert_eq!(&odd[4..], &[1, 2, 3, 0], "padded inside the dword");
     }
 
     /// The batch is the count and the pairs: map 148's own value is the one a live load carried

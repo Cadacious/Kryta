@@ -183,7 +183,7 @@ ASURA's table marks 36 rows `Handled`; its dispatch also answers `0x80C1`, which
 | `0x006E` | visual equipment | `update_agent_visual_equipment` | same, with each position the character's display mode hides on this kind of map sent as zero (`characters::visibility::strip_visual`, from Rurik's; no capture shows a load under a hiding mode) | ported |
 | `0x006F` | `GAME_SMSG_UPDATE_AGENT_VISUAL_EQUIPMENT_SLOT` (14): the agent, a position of the visual list, the item id or 0 | none: the row only | `misc_packets::update_agent_visual_equipment_slot`, sent after a display mode change (row `0x8057`) | ported thin, from the retail recording (`recordings/client/raw/creation-armor-in-game-setting-unfiltered.jsonl` seq 490: `6f000000 b3020000 06000000 00000000`). Sent nowhere else: an equip still sends the whole `0x006E` |
 | `0x0070` | hard mode | `hard_mode_unlocked` | same | ported |
-| `0x008A` | cartography data (262) | `cartography_data` | `instance_packets::cartography_data` | ported |
+| `0x008A` | cartography data (counted, at most 262) | `cartography_data` | `instance_packets::cartography_data` | ported; ASURA's padding to 64 dwords is not sent: the client's side reads the counted length, and the rest arrived as `0x0000` messages (an empty trade window). Retail counts fewer than 64 (`recordings/client/feature/isle/arrive-and-tour.jsonl` seq 955, 21); a capture shows the client's struct, not the wire length |
 | `0x008B` | map init start (14) | `map_init_start` | `instance_packets::map_init_start` | ported |
 | `0x0094` | unlocked lists (662) | `map_update_unlocked_list` | same | ported |
 | `0x0099` | map update current | `map_update_current` and its redirect form | both forms | ported |
@@ -206,7 +206,7 @@ ASURA's table marks 36 rows `Handled`; its dispatch also answers `0x80C1`, which
 | `0x0043` | an effect renewed (18) | none: the row only | `agent_packets::effect_renewed` | the same |
 | `0x0044` | an effect over (10) | none: the row only | `agent_packets::effect_removed` | the same |
 | `0x00F0` | initial effects | `agent_initial_effects` | same | ported |
-| `0x00F2` | instance loaded | `instance_loaded` | same | ported |
+| `0x00F2` | instance loaded | `instance_loaded` | same; the token is `play`, as `recordings/client/feature/isle/arrive-and-tour.jsonl` seq 921 carries it; GWPS's `0xBAADF00D` made NPCs on `play` hostile | ported |
 | `0x00F3` | title rank data (34) | none: the row only (`packets.rs:771`) | `title_packets::rank_data`, out of `Titles.rs:371` during the load | ported thin, from the retail and Preforged recordings (section 5, the title block) |
 | `0x00F4` | title rank display (8) | none: the row only (`packets.rs:772`) | `title_packets::rank_display`, after the load and on `0x8058`/`0x8059` (`WorldSession.rs:1525,1567,1577`) | ported thin, from the retail and Preforged recordings (section 5, the title block) |
 | `0x00F6` | title track info (82) | none: the row only (`packets.rs:774`) | `title_packets::track_info`, out of `Titles.rs:379` during the load | ported thin, from the retail and Preforged recordings (section 5, the title block) |
@@ -374,7 +374,11 @@ effects across the instance; here they are the body's own, the smallest number f
 - `0x019A`'s explorable byte was `0` for an outpost here and is `1` for every load in ASURA: the
   reference hardcodes 1 with the comment `// what to put here?`
   (`ASURA/crates/asura-protocol/src/game/mod.rs:530-534`; its only caller passes 1,
-  `ASURA/crates/asura-world/src/map.rs:34-42`). Corrected in round 17.
+  `ASURA/crates/asura-world/src/map.rs:34-42`). Corrected in round 17, and replaced since: it is the
+  map's own kind again, because retail sends 0 for an outpost
+  (`recordings/client/feature/travel/login-to-portal-20261031-003720.jsonl` seq 6) and 1 for an
+  explorable (`recordings/client/feature/vitals/retail-map-change.jsonl` seq 71). With 1 everywhere the
+  client refused skill changes in Ascalon City.
 - `0x01A6`'s `is_explorable` was the destination's own kind here, which is ASURA's `auto` mode and not
   its default: ASURA sends **0 for every travel** unless `ASURA_TRAVEL_EXPLORABLE` says otherwise,
   because at 1 an explorable's load waited 5138 ms against 849 ms at 0 (`travel.rs:21-42`). It is now

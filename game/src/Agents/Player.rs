@@ -13,9 +13,10 @@ use crate::server::packets::{
     agent_packets, character_packets, instance_packets, misc_packets, party_packets,
 };
 
-/// The team token a load gives the client. Evidence: GWPS's own trace carried `0D F0 AD BA`
-/// in `0x00F2` (`recordings/gwps/world/load-stream.log`), which is `ASURA`'s `PLAYER_TEAM_TOKEN`.
-pub(crate) const PLAYER_TEAM_TOKEN: u32 = 0xBAAD_F00D;
+/// The team token a load gives the client: `play`, as retail sends it in `0x00F2` and in every player's
+/// `0x0020` (`recordings/client/feature/isle/arrive-and-tour.jsonl` seq 921). An NPC whose token is `play`, such
+/// as a henchman, is drawn hostile to a player on any other token.
+pub(crate) const PLAYER_TEAM_TOKEN: u32 = 0x706C_6179;
 
 /// The two dword lists a load sends at full length whether or not a character has used them: the
 /// hard-mode mission and bonus bitmaps. An empty list is not the same message - it is an array the

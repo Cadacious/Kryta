@@ -666,6 +666,14 @@ compares - the whole 21-byte request, the reply's header and length, or the ids 
 does when they differ. The ids themselves are not in the code; they come from the archive the client
 loaded.
 
+**Build 39167, 2026-12-31.** With ArenaNet's file servers blocked, a 39167 client refused the set above:
+it asked for the seventh word's file (`F2 03 0C 00`, id `0x5F7B5`) and stayed at "Connecting to
+ArenaNet". It passed with `0x5F7AB 0x5E716 0x5439C 0x5F7B6 0x5F7B7 0 0x5FA9B`, after which the portal
+login ran. The seventh word is the largest file id that shares the archive entry of alias `0x1006` in
+that client's `Gw.dat`; the second is the one sharing alias `0x1001`'s entry in its `Gw.snapshot`. The
+words' meanings are the ones Eden's file client reads (`eden-network/src/file/wire.rs`). Not a live
+capture: words 1 and 3 to 6 are still those of 2026-10-25, and the client accepted them.
+
 ## 8. Coordination between programs: the database, not a protocol
 
 Auth and world coordinate placement and state through database operations; gateway relays the
