@@ -72,7 +72,7 @@ Use `Gw.custom.exe` for regular play and title testing. How the client's DLL wor
 
 ## Documentation
 
-- [Wiki](https://github.com/apoguita/Kryta/wiki): what the server can do and how to use it
+- [Wiki](../../wiki): what the server can do and how to use it
 - [Configuration and database settings](docs/port/04-configuration.md)
 - [Tools, stack controls, and client patching](docs/port/05-tooling.md)
 - [Manual client test](docs/port/07-manual-test.md)

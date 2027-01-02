@@ -1,6 +1,6 @@
 # Brief: categories for the game's skills, from the data (read fully first)
 
-Context. Kryta (C:\Users\Apo\Documents\GitHub\Kryta) is a Rust private server for the Guild Wars 1
+Context. Kryta (this repository) is a Rust private server for the Guild Wars 1
 client. Skills are configured as JSON, one file a skill. Their record today carries HeroAI's
 categorisation (SkillType, TargetAllegiance, Nature: `docs/port/28-skill-system.md`), and the owner
 judged it not enough for the amount of data the census found. Every one of the 3,051 skills with a

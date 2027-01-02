@@ -95,7 +95,7 @@ shape retail does not use.
 
 ## 3. What the client stores (Py4GW Stealth)
 
-`C:\Users\Apo\Py4GW_Stealth`:
+`%USERPROFILE%\Py4GW_Stealth`:
 
 - `py4gw/context/world_context.py:245-280` `AttributeStruct` (0x14 bytes): `attribute_id`,
   `level_base` (rank without modifiers), `level` (with runes, consumables, effects), `decrement_points`

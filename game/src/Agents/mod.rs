@@ -27,9 +27,11 @@ pub use unit::{Unit, UnitChanges};
 
 use std::time::Duration;
 
+use crate::combat::rules::MovementRules;
+use crate::combat::Fighter;
 use crate::globals::object_mgr::BodyRules;
 use crate::server::packets::agent_packets;
-use crate::skills::effects::{ActiveEffect, Refresh};
+use crate::skills::effects::{ActiveEffect, Refresh, status};
 use crate::skills::Skill;
 use crate::terrain::pathfind::{Pos, Waypoint};
 
@@ -61,6 +63,10 @@ pub struct Agent {
     pub move_direction: (f32, f32),
     /// Its health and energy (`Agents/Unit.rs`, AzerothCore's `Unit`).
     pub unit: Unit,
+    /// What it holds of a fight (`Combat/Fighter.rs`).
+    pub combat: Fighter,
+    /// How far its effects may move its speed.
+    speed_limits: MovementRules,
     /// What its effects have to tell the clients, until the next update takes it.
     effect_update: EffectUpdate,
 }
@@ -80,6 +86,17 @@ impl EffectUpdate {
         self.others.push(frame.clone());
         self.own.push(frame);
     }
+}
+
+/// What a change of a body's health and energy tells.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct VitalsUpdate {
+    /// For the player whose body it is.
+    pub own: Vec<Vec<u8>>,
+    /// For everyone else in the copy.
+    pub others: Vec<Vec<u8>>,
+    /// Whether its maximum health changed: whoever was told it has to be told again before a hit.
+    pub max_health: bool,
 }
 
 /// The walk an agent is in: one segment being walked, and the waypoints after it.
@@ -164,6 +181,8 @@ impl Agent {
             move_speed: 1.0,
             move_direction: (0.0, 0.0),
             unit: Unit::default(),
+            combat: Fighter::default(),
+            speed_limits: MovementRules::default(),
             effect_update: EffectUpdate::default(),
         }
     }
@@ -179,7 +198,12 @@ impl Agent {
     /// (`recordings/client/feature/isle/students.jsonl`, and 28 other live recordings:
     /// `docs/port/09-parity-audit.md`, "The effects on a body").
     pub fn add_effect(&mut self, skill: &Skill, caster: u32, rank: u32) -> Result<(), String> {
-        let effect = ActiveEffect::new(skill, caster, rank)?;
+        self.put_effect(ActiveEffect::new(skill, caster, rank)?)
+    }
+
+    /// [`Agent::add_effect`] with the effect already worked out.
+    pub fn put_effect(&mut self, effect: ActiveEffect) -> Result<(), String> {
+        let rank = effect.rank;
         let wire_skill = u16::try_from(effect.skill_id)
             .map_err(|_| format!("skill {} does not fit the message", effect.skill_id))?;
         let seconds = effect.duration.as_secs_f32();
@@ -192,8 +216,9 @@ impl Agent {
                 seconds,
             )),
             Refresh::New => {
-                let word = self.unit.effects().status_word();
-                let mark = effect.mark().filter(|mark| !self.unit.effects().shows(*mark));
+                let word = self.status_word();
+                let marks: Vec<u32> =
+                    effect.marks().iter().copied().filter(|mark| !self.unit.effects().shows(*mark)).collect();
                 let effect_id = self.unit.insert_effect(effect);
                 self.effect_update.own.push(agent_packets::effect_applied(
                     self.agent_id,
@@ -202,7 +227,7 @@ impl Agent {
                     effect_id,
                     seconds,
                 ));
-                if let Some(mark) = mark {
+                for mark in marks {
                     self.effect_update.push_both(agent_packets::agent_property_update_int(
                         agent_packets::AGENT_PROPERTY_MARK_ON,
                         self.agent_id,
@@ -244,12 +269,12 @@ impl Agent {
     /// One effect off, in retail's order: `0x0044`, the mark off (property 7) unless another effect still
     /// shows it, the status word if it changed, then the speed.
     fn remove_effect(&mut self, effect_id: u32) {
-        let word = self.unit.effects().status_word();
+        let word = self.status_word();
         let Some(effect) = self.unit.remove_effect(effect_id) else {
             return;
         };
         self.effect_update.own.push(agent_packets::effect_removed(self.agent_id, effect_id));
-        if let Some(mark) = effect.mark().filter(|mark| !self.unit.effects().shows(*mark)) {
+        for mark in effect.marks().iter().copied().filter(|mark| !self.unit.effects().shows(*mark)) {
             self.effect_update.push_both(agent_packets::agent_property_update_int(
                 agent_packets::AGENT_PROPERTY_MARK_OFF,
                 self.agent_id,
@@ -262,11 +287,11 @@ impl Agent {
     /// The status word when it is not `word` any more, and the speed when the effects changed it. A walk
     /// in progress goes on at the new speed.
     fn tell_status_and_speed(&mut self, word: u32) {
-        let now = self.unit.effects().status_word();
+        let now = self.status_word();
         if now != word {
             self.effect_update.push_both(agent_packets::agent_update_effects(self.agent_id, now).1);
         }
-        let speed = self.full_speed * (100 - self.unit.effects().slowed_percent()) as f32 / 100.0;
+        let speed = self.full_speed * self.unit.effects().speed_percent(&self.speed_limits) / 100.0;
         if speed != self.speed_base {
             self.speed_base = speed;
             if self.motion.speed > 0.0 {
@@ -274,6 +299,69 @@ impl Agent {
             }
             self.effect_update.push_both(agent_packets::agent_update_speed_base(self.agent_id, speed));
         }
+    }
+
+    /// The status word of `0x00F1`: what its effects show, and whether it is dead.
+    pub fn status_word(&self) -> u32 {
+        let dead = if self.combat.is_dead() { status::DEAD } else { 0 };
+        self.unit.effects().status_word() | dead
+    }
+
+    /// Its numbers for its level, full, and the limits its speed is held to
+    /// (`Player::InitStatsForLevel`, `Creature::SelectLevel`). False when the rules state no health for
+    /// the level.
+    pub fn init_for_level(&mut self, level: u32, rules: &BodyRules) -> bool {
+        self.combat.level = level;
+        self.speed_limits = rules.movement.clone();
+        self.unit.init_stats_for_level(level, rules)
+    }
+
+    /// Everything a client has to be told of this body to see it as it is, after it was created there:
+    /// its marks, its health when it is not full, and its health rate. The status word and whether it is
+    /// dead are the creation's own.
+    pub fn present_state(&self, rules: &BodyRules) -> Vec<Vec<u8>> {
+        let mut marks: Vec<u32> =
+            self.unit.effects().iter().flat_map(|effect| effect.marks().iter().copied()).collect();
+        marks.sort_unstable();
+        marks.dedup();
+        let mut frames: Vec<Vec<u8>> = marks
+            .into_iter()
+            .map(|mark| {
+                agent_packets::agent_property_update_int(agent_packets::AGENT_PROPERTY_MARK_ON, self.agent_id, mark)
+            })
+            .collect();
+        if !self.combat.is_dead() && self.unit.health() < self.unit.max_health() {
+            frames.push(self.health_fraction());
+        }
+        if self.unit.health_regeneration_pips() != 0 {
+            frames.push(self.health_rate_frame(rules));
+        }
+        frames
+    }
+
+    fn health_fraction(&self) -> Vec<u8> {
+        agent_packets::agent_property_update_float(
+            agent_packets::AGENT_PROPERTY_HEALTH_FRACTION,
+            self.agent_id,
+            self.unit.health() as f32 / self.unit.max_health() as f32,
+        )
+    }
+
+    fn health_rate_frame(&self, rules: &BodyRules) -> Vec<u8> {
+        agent_packets::agent_property_update_float(
+            agent_packets::AGENT_PROPERTY_HEALTH_REGEN,
+            self.agent_id,
+            self.health_rate(rules),
+        )
+    }
+
+    /// Its energy rate, as the client is told it.
+    pub fn energy_rate_frame(&self, rules: &BodyRules) -> Vec<u8> {
+        agent_packets::agent_property_update_float(
+            agent_packets::AGENT_PROPERTY_ENERGY_REGEN,
+            self.agent_id,
+            self.energy_rate(rules),
+        )
     }
 
     /// What the effects have to tell since the last call.
@@ -324,11 +412,16 @@ impl Agent {
     /// fraction: the client moves current health by the difference, as this body does
     /// (`docs/evidence/isle-of-the-nameless/rurik.md`, property 42), and retail sent no 34 within 3 seconds
     /// of 312 Deep Wounds put on or taken off (`docs/port/09-parity-audit.md`, "The effects on a body").
-    pub fn take_vitals_update(&mut self, rules: &BodyRules) -> Vec<Vec<u8>> {
+    ///
+    /// The second part is what everyone else is told: its health when it was set, and its health rate -
+    /// what retail tells of another body (`practice-target.jsonl` seq 135, 138; notice 34 and 44 of the
+    /// isle's own NPCs). Energy is only the player's own.
+    pub fn take_vitals_update(&mut self, rules: &BodyRules) -> VitalsUpdate {
         let changes = self.unit.take_changes();
         let mut frames = Vec::new();
+        let mut others = Vec::new();
         if changes.is_empty() {
-            return frames;
+            return VitalsUpdate::default();
         }
         let agent = self.agent_id;
         if changes.contains(UnitChanges::MAX_ENERGY) {
@@ -355,29 +448,19 @@ impl Agent {
             ));
         }
         if changes.contains(UnitChanges::HEALTH) {
-            frames.push(agent_packets::agent_property_update_float(
-                agent_packets::AGENT_PROPERTY_HEALTH_FRACTION,
-                agent,
-                self.unit.health() as f32 / self.unit.max_health() as f32,
-            ));
+            frames.push(self.health_fraction());
+            others.push(self.health_fraction());
         }
         if changes.contains(UnitChanges::ENERGY_RATE) || changes.contains(UnitChanges::MAX_ENERGY) {
-            frames.push(agent_packets::agent_property_update_float(
-                agent_packets::AGENT_PROPERTY_ENERGY_REGEN,
-                agent,
-                self.energy_rate(rules),
-            ));
+            frames.push(self.energy_rate_frame(rules));
         }
         if changes.contains(UnitChanges::HEALTH_RATE)
             || (changes.contains(UnitChanges::MAX_HEALTH) && self.unit.health_regeneration_pips() != 0)
         {
-            frames.push(agent_packets::agent_property_update_float(
-                agent_packets::AGENT_PROPERTY_HEALTH_REGEN,
-                agent,
-                self.health_rate(rules),
-            ));
+            frames.push(self.health_rate_frame(rules));
+            others.push(self.health_rate_frame(rules));
         }
-        frames
+        VitalsUpdate { own: frames, others, max_health: changes.contains(UnitChanges::MAX_HEALTH) }
     }
 
     /// Energy regeneration as the client takes it: a fraction of maximum energy per second
@@ -831,13 +914,13 @@ mod tests {
         body.unit.take_changes();
         body.unit.set_health(240);
         assert_eq!(
-            body.take_vitals_update(&rules),
+            body.take_vitals_update(&rules).own,
             vec![agent_packets::agent_property_update_float(34, 7, 0.5)]
         );
-        assert!(body.take_vitals_update(&rules).is_empty(), "told once");
+        assert!(body.take_vitals_update(&rules).own.is_empty(), "told once");
         body.unit.set_max_health(500);
         assert_eq!(
-            body.take_vitals_update(&rules),
+            body.take_vitals_update(&rules).own,
             vec![
                 agent_packets::agent_property_update_int(42, 7, 500),
             ]
@@ -861,7 +944,7 @@ mod tests {
         body.update_effects(diff);
         body.unit.regenerate_all(diff, rules);
         let mut frames = body.take_effect_update().own;
-        frames.extend(body.take_vitals_update(rules));
+        frames.extend(body.take_vitals_update(rules).own);
         frames
     }
 

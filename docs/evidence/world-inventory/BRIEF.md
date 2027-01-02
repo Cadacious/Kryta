@@ -1,6 +1,6 @@
 # Brief: what happens in a running map besides combat, read from the wiki (read fully first)
 
-Context. Kryta (C:\Users\Apo\Documents\GitHub\Kryta) is a Rust server for the Guild Wars 1 client,
+Context. Kryta (this repository) is a Rust server for the Guild Wars 1 client,
 built on AzerothCore's structure. Its world simulation is six parts (`docs/port/25-world-simulation.md`,
 "The whole picture"): the running copy of a map (its bodies, clock, movement), the simulation
 contract, scheduling many copies, map content, the enemy AI, and the mechanics model (what a body
@@ -22,7 +22,7 @@ gh api -H "Accept: application/vnd.github.raw" "repos/frenkey-derp/scraped_wiki/
 URL-encode what GitHub needs (`%22` for a double quote, `%28` `%29` for brackets if a plain one
 fails). The page's text starts after "Jump to navigationJump to search" and ends before "Navigation
 menu". The list of every page path is at
-`C:\Users\Apo\AppData\Local\Temp\claude\7c8997748a4f3abd\fef00cd6-5a01-4aea-aeea-bb6a5275328a\scratchpad\scraped_wiki_paths.txt`
+`<scratchpad>\scraped_wiki_paths.txt`
 (27,677 lines): search it with the Grep tool for exact file names and for the pages yours link to.
 The wiki is complete: a page you cannot find is a search that failed; try other names (plural, `.1`
 variants, "(game mechanic)" suffixes) before saying it is not in the scrape.

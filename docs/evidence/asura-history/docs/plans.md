@@ -1853,8 +1853,8 @@ The source inspected is Py4GW Reforged at commit
 The file paths and line numbers below refer to that commit. The source is the only witness for
 these execution details; no live-client behavior is inferred from them.
 
-- [BehaviorTree.py](https://github.com/apoguita/Py4GW_Reforged/blob/a5fd2e54d504605200a752b1bc991d618ed33c41/Py4GWCoreLib/py4gwcorelib_src/BehaviorTree.py).
-- [HeroAI/headless_tree.py](https://github.com/apoguita/Py4GW_Reforged/blob/a5fd2e54d504605200a752b1bc991d618ed33c41/Py4GWCoreLib/HeroAI/headless_tree.py).
+- BehaviorTree.py (Py4GW_Reforged at `a5fd2e54`, `Py4GWCoreLib/py4gwcorelib_src/BehaviorTree.py`).
+- HeroAI/headless_tree.py (Py4GW_Reforged at `a5fd2e54`, `Py4GWCoreLib/HeroAI/headless_tree.py`).
 
 ### What one tick actually visits
 
@@ -2076,7 +2076,7 @@ actor-relative context, server-owned combat mechanics, and the execution mapping
 ## Source and limits of this review
 
 Inspected Py4GW Reforged commit `a5fd2e54d504605200a752b1bc991d618ed33c41`:
-[repository tree](https://github.com/apoguita/Py4GW_Reforged/tree/a5fd2e54d504605200a752b1bc991d618ed33c41).
+repository tree (Py4GW_Reforged at `a5fd2e54`).
 Paths below are relative to that tree. All observations are from source inspection; the source
 is the only witness. No source code was executed, no client capture was made, and no CPU or
 memory benchmark was performed for this workload.
@@ -2747,7 +2747,7 @@ invented packets. See [30-world-content-and-scripting.md](30-world-content-and-s
 
 ## Rurik source review
 
-Checkout reviewed: C:/Users/Apo/Documents/GitHub/Rurik at commit
+Checkout reviewed: ../Rurik at commit
 0710df3b5cb068362c61120820753e59a36dd149.
 Paths and line numbers below refer to that revision, not ASURA. Rurik's source is the only
 witness for these implementation findings. No Rurik server, tests, or client session was run

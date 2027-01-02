@@ -1,0 +1,10 @@
+{
+  "note": "The movement rules this flavor runs every body by. A body's walking speed is its own; what its effects do to it is multiplied together and then held between these two limits. Read once at start-up (game/src/Combat/Rules.rs).",
+  "information": {
+    "speed": "'Speed boosts can be stacked, but movement rate is capped at 34% faster than normal'; 'movement speed stack multiplicatively' (Movement_speed.html, Effect_stacking.html). 'Snares can be stacked, but movement rate is capped at -50% slower than normal; however, a single skill that causes more than -50% slower movement can override the -50% cap' (Snare_(tactic).html). Recorded in docs/evidence/mechanics-inventory/body-values.md."
+  },
+  "speed": {
+    "fastest_percent": 134,
+    "slowest_percent": 50
+  }
+}

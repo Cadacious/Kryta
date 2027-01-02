@@ -28,8 +28,49 @@ player's outgoing queue, its own clock, and its own two counters: player numbers
 from 1 (`RunningCopy::allocate_player`, `allocate_agent`; AzerothCore's per-map `_guidGenerators`,
 `Maps/Map.h:691-698`). The client keeps a player array and an agent array per instance, and retail's
 numbers are per map (`recordings/client/feature/vitals/retail-map-change.jsonl` seq 953, 938; 2267,
-2252). The world finds a player's session by the queue its copy holds, never by the number. It broadcasts to its own players only. It holds nothing else:
-no NPCs, no objects, no health, no effects.
+2252). The world finds a player's session by the queue its copy holds, never by the number. It broadcasts to its own players only.
+
+Since 2027-01-01 it holds **every living thing in it as a body**, by agent id, the players' and everyone
+else's, and one step advances them all alike ("Fighting", below).
+
+## Fighting: what a combat AI stands on
+
+Built on 2027-01-01 on the owner's word to make the platform ready for the combat AI. Proven by the
+workspace's tests, which run whole fights in a running copy by the flavor's own files and compare what is
+sent with retail's order (`game/src/Combat/Tests.rs`). **None of it is seen on a client yet.**
+
+| what | where |
+|---|---|
+| a body of any kind: level, team, weapon, armor, skills, death, where it returns | `Agents/mod.rs`, `Combat/Fighter.rs`; a foe's from its definition, and from the flavor where the definition is silent (`Districts/Sight.rs`, `body_of`) |
+| attacking: reach, walking to the target, swings, projectiles, damage by armor and level, critical hits, adrenaline | `Combat/Fight.rs`, `Combat/Damage.rs` |
+| using a skill: cost, range, walking into range, activation, aftercast, recharge, projectiles, stopping; and of what skills do: damage, healing, conditions, hexes and enchantments that change health regeneration, maximum health or speed | `Skills/Using.rs`, `Skills/Effects.rs` |
+| dying and returning, the death penalty | `Combat/Death.rs` |
+| the numbers | `combat-rules.json`, `death-rules.json`, `movement-rules.json` (`docs/port/04-configuration.md`) |
+| **the place a behaviour plugs in** | `Behaviour/UnitAI.rs`: `UnitAi::happened` (attacked, hurt, a skill used on it, died, killed, returned, arrived, no way) and `UnitAi::update`, given to a body by `RunningCopy::set_behaviour` |
+| by command, on the selected body | `/skill`, `/skill back`, `/damage`, `/die`, `/revive`, `/combatstop`, `/effect` (`scripts/src/Commands/cs_misc.rs`) |
+
+A behaviour and a player's client reach the same functions (`attack`, `use_skill`, `walk_to`, `stop_attack`,
+`stop_using`) and get the same refusals. **No body has a behaviour**, so nothing attacks on its own. Which
+body gets which one, from which file, when it notices a player and where it goes are not designed.
+
+Choices of the session that built it, for the owner to keep or change:
+
+- a player comes back at its map's first spawn point, because this tree has no shrines;
+- a foe without a stated attribute rank strikes by its level; a skill projectile nobody measured flies at
+  1,800 units a second (both are values in `combat-rules.json`);
+- `/skill` uses a skill that is not on the bar, at rank 0 when the body has no rank in its attribute.
+
+Not built, and each a limit a combat AI will meet:
+
+- **a character has no skill bar and no attributes**, so a client has no skill to press, and strikes and skills
+  are at rank 0;
+- of what skills do: whatever depends on a condition, counts something, or answers a later event; energy and
+  health stealing, interrupts, knock-down, removing effects, summoning. `/skill` names what it left out. Twelve
+  skills have an amount that does not read (`Skills/Effects.rs`, the last test);
+- blocking, missing (Blind), dodging a projectile, walls between two bodies, attack speed changes, hitting
+  several at once; and the other conditions' own changes, listed in the plan below;
+- a party's defeat, resurrection skills and shrines; the death penalty is not kept from one map to the next;
+- **hard mode**: how a party switches it is not in any recording here. Its numbers are in the flavor.
 
 ## A temporary demonstration
 
@@ -46,10 +87,15 @@ replaced when the simulation reaches NPCs.
 - Every one of them is created on a client at its load, in retail's order and messages - map objects
   and gadgets before the player's `0x0059`, NPCs after `0x018E` (`game/src/Districts/Sight.rs`,
   `Server/Packets/NpcPackets.rs`, from `fea20919`). No range: nothing is created or removed while the
-  player walks. Nothing moves, fights, talks or has health.
+  player walks. Each living one has a body that can be attacked and can fight, and none has a behaviour. Its
+  definitions may state armor, damage and how long until it returns.
 
 Every file and code path of it is marked TEMPORARY. Proven by the game crate's tests and the world's
 start-up log (`Map 280 has a temporary population: 125 agent(s) ...`). **Not yet seen on a client.**
+
+The pre-Searing outposts have recorded NPCs the same temporary way: 5 maps, 80 NPCs standing where live recordings
+first showed them. Nothing about their place or shape is decided either.
+All five load with their NPCs on a client of build 39167.
 
 ## The reference's contract, and how ours matches it
 
@@ -157,13 +203,13 @@ Binding on the design work:
       Poison and Disease only take hold of a fleshy body (every player is one);
    3. **done:** what the client is told (`docs/port/09-parity-audit.md`, "The effects on a body");
    4. **done:** the `effect` and `effect remove` commands (AzerothCore's `aura` and `unaura`), to put a skill's effect on yourself and take
-      it off (`scripts/src/Commands/cs_misc.rs`). A skill that is not a condition is refused;
-   5. next: hexes and enchantments that only change health regeneration or speed.
+      it off (`scripts/src/Commands/cs_misc.rs`). A skill that leaves nothing in force is refused;
+   5. **done** (2027-01-01): hexes and enchantments that change health regeneration, maximum health or speed.
 
    Seen on a client (2026-12-29): the ten icons, the degeneration of the four that have it and its cap at ten
    pips, Deep Wound's grey end of the bar, Crippled's half speed, the time running out, and `effect remove`.
    Everything another player sees of them is not yet seen. An effect does not outlive the map: a body is made new
-   at each load. Degeneration can bring health to 0, and nothing happens there until death is built.
+   at each load. A body whose health degenerates to 0 dies.
 4. Then, each on its own: whatever the owner names next. The research for later subjects is already
    gathered and is read, not adopted: `docs/port/29-mechanics-inventory.md`,
    `docs/port/32-world-inventory.md`, `docs/port/30-skill-census.md`, `docs/port/28-skill-system.md`,
@@ -176,8 +222,7 @@ Binding on the design work:
 - **Health and energy on the wire, against retail.** Retail's energy rate is 0.33 per pip (0.033 at 2
   pips and maximum 20); the flavor's 1 energy per 3 seconds gives 1/3, which is what is sent. Retail's
   level-20 character shows maximum health 460, not the wiki's 480 (`isle-conditions-torches-death.md`).
-  Other players in a copy are not told a body's numbers. The 54 and 55 properties (energy callout,
-  additive health change) and the death and revive sequences are not sent.
+  Other players are told a body's maximum health with the first hit they see on it, and its health rate.
 - **Two failing tests, not caused by this work:** `a_travel_record_decides_the_map_and_the_district`
   (database) expects the load to write a starting unlock it does not write, at `0420507d` as well; and
   `an_end_to_end_creation_and_load_against_the_live_program` needs the account `user1@example.com`,

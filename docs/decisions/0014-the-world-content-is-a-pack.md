@@ -50,6 +50,9 @@ AzerothCore keeps the places `teleport` names in a table, `game_tele`, and `tele
 the table and the names in memory. Here a name is part of the setup a server is shared as, so `map add synonym` and
 `map del synonym` change the names in memory and the map's own `synonyms.json`.
 
+`/tp` finds a place as `teleport` does (`ObjectMgr::GetGameTele`, `ObjectMgr.cpp:9797`): a whole name first, then the
+first one that contains what was typed. Maps this world can load go first.
+
 ## What this does not decide
 
 Item content beyond the creation screen, spawn tables for NPCs and monsters, and quest content are not

@@ -37,6 +37,8 @@ pub struct PeerView {
     pub name: String,
     /// The account it belongs to, which a whisper to it is told on.
     pub account: [u8; 16],
+    /// Its account's security level, which a command on it is compared with.
+    pub security: common::common::AccountTypes,
     /// Where the body stands.
     pub standing: Standing,
     /// The nine item ids the body is drawn wearing, by slot.
@@ -102,6 +104,7 @@ mod tests {
             agent_id: player_id,
             name: format!("player {player_id}"),
             account: [0; 16],
+            security: common::common::AccountTypes::Player,
             standing: Standing {
                 position: (1.0, 2.0),
                 plane: 0,

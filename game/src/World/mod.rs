@@ -243,11 +243,14 @@ impl World {
         self.body_rules = crate::globals::object_mgr::BodyRules::load(world_pack)
             .inspect_err(|error| log.out(LogLevel::Error, "server.worldserver", error))?;
         let rules = &self.body_rules;
+        if let Ok(mut districts) = self.districts.lock() {
+            districts.set_rules(rules.clone());
+        }
         log.out(
             LogLevel::Info,
             "server.worldserver",
             format!(
-                "Loaded the body rules from {}: health for {} level(s), base energy {} with {} pip(s), hard mode level tables of {}, {} and {} row(s).",
+                "Loaded the body rules from {}: health for {} level(s), base energy {} with {} pip(s), hard mode level tables of {}, {} and {} row(s), {} weapon kind(s).",
                 world_pack.display(),
                 rules.health.levels.len(),
                 rules.energy.base_maximum_energy,
@@ -255,12 +258,18 @@ impl World {
                 rules.hard_mode.allies.len(),
                 rules.hard_mode.foes.len(),
                 rules.hard_mode.bosses.len(),
+                rules.combat.weapons.len(),
             ),
         );
         Ok(())
     }
 
-    /// The health, energy and hard mode rules every body runs by.
+    /// What a running copy reads while it advances its bodies.
+    pub fn laws(&self) -> crate::combat::Laws<'_> {
+        crate::combat::Laws { rules: &self.body_rules, skills: self.skills(), graphs: self.graphs() }
+    }
+
+    /// The health, energy, hard mode, combat, death and movement rules every body runs by.
     pub fn body_rules(&self) -> &crate::globals::object_mgr::BodyRules {
         &self.body_rules
     }
@@ -684,7 +693,7 @@ impl World {
             if self.settings.instance_tick
                 && let Ok(mut copy) = copy.lock()
             {
-                copy.step(diff);
+                copy.step(diff, &self.laws());
             }
         }
     }

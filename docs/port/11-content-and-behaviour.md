@@ -197,6 +197,8 @@ syntax and interactive execution surface remain open.
 
 ## HeroAI and behaviour trees
 
+What is ported from HeroAI, part by part, and in what order: `docs/port/37-combat-ai.md`.
+
 The owner chose BehaviorTree.CPP as the semantic reference for the Rust execution engine and Py4GW
 Reforged HeroAI as a source for game decisions. The selected profile supplies skill behaviour and
 HeroAI's rules for using skills in Lua. Rust owns node execution, per-agent running state, ticking,

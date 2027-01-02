@@ -73,7 +73,7 @@ string my comparison script cannot read as fields (`0x0026`, `0x0035`, `0x003C`,
 | the reference client (a test double that speaks the wire) | `client/reference_client.rs` (17 KB) | nothing | **missing**: no test proves a whole conversation against an independent speaker |
 | the trace of every byte | `client/trace.rs` | `shared/src/Network/` trace + logs | ported thin |
 
-## 3. Client -> server: the 37 messages ASURA's code handles, and 5 of this tree's
+## 3. Client -> server: the 37 messages ASURA's code handles, and 8 of this tree's
 
 ASURA's table marks 36 rows `Handled`; its dispatch also answers `0x80C1`, which the table marks
 `Observed` (`dispatch.rs:73`), so its code handles 37.
@@ -98,7 +98,7 @@ ASURA's table marks 36 rows `Handled`; its dispatch also answers `0x80C1`, which
 | `0x8035` | `AUTH_CMSG_ASK_SERVER_RESPONSE` | `lib.rs` | `session.rs` | ported |
 | `0x8038` | `AUTH_CMSG_PORTAL_ACCOUNT_LOGIN` | `lib.rs:572-680` | `session.rs` `answer_login`: the named character is recorded, or the account's first | ported |
 
-### 3.2 The game connection (22, and 5 of this tree's)
+### 3.2 The game connection (22, and 8 of this tree's)
 
 | header | message | ASURA handler | this tree | verdict |
 |---|---|---|---|---|
@@ -130,8 +130,15 @@ ASURA's table marks 36 rows `Handled`; its dispatch also answers `0x80C1`, which
 | `0x80B1` | `GAME_CMSG_PARTY_TRAVEL` (9) | `travel.rs:279`, `handle_party_travel` | `answer_party_travel` and `begin_transfer` | ported |
 | `0x80C1` | `GAME_CMSG_TRAVEL_INIT` (10) | `travel.rs:147`, `handle_travel_init` (`dispatch.rs:73`) | `answer_travel_init` | ported - **missing until round 17**, and it starts no transfer in either tree |
 
-**Score: 37 of ASURA's ported or ported thin (15 auth + 22 game), 0 missing; 5 more from recordings
-(`0x8045` ported, `0x8057`, `0x8058`, `0x8059` and `0x8084` ported thin).**
+| `0x8026` | `GAME_CMSG_ATTACK_AGENT` (10) | none: the row only. `recordings/client/feature/isle/practice-target.jsonl` seq 125: target, call | `answer_attack` (`game/src/Handlers/CombatHandler.rs`) | ported thin: the call is not told to the party |
+| `0x8027` | unnamed, an attack skill used | none. `master-of-damage.jsonl` seq 45, 85, 108: skill, copy, target, call | `answer_use_skill` | ported thin, as above. Every one is refused today with `0x00E2`, because a character has no skill bar here |
+| `0x8046` | `GAME_CMSG_USE_SKILL` | none: the row only. `practice-target.jsonl` seq 98, `master-of-damage.jsonl` seq 18, 156: skill, copy, target, call | `answer_use_skill` | as `0x8027` |
+
+`0x80C1` also names what the client selects, 0 for nothing (`practice-target.jsonl` seq 124, 314); the
+selection is kept for the commands.
+
+**Score: 37 of ASURA's ported or ported thin (15 auth + 22 game), 0 missing; 8 more from recordings
+(`0x8045` ported; `0x8026`, `0x8027`, `0x8046`, `0x8057`, `0x8058`, `0x8059` and `0x8084` ported thin).**
 
 ## 4. Server -> client: the 87 messages ASURA emits, and 7 of this tree's
 
@@ -184,7 +191,7 @@ ASURA's table marks 36 rows `Handled`; its dispatch also answers `0x80C1`, which
 | `0x006E` | visual equipment | `update_agent_visual_equipment` | same, with each position the character's display mode hides on this kind of map sent as zero (`characters::visibility::strip_visual`, from Rurik's; no capture shows a load under a hiding mode) | ported |
 | `0x006F` | `GAME_SMSG_UPDATE_AGENT_VISUAL_EQUIPMENT_SLOT` (14): the agent, a position of the visual list, the item id or 0 | none: the row only | `misc_packets::update_agent_visual_equipment_slot`, sent after a display mode change (row `0x8057`) | ported thin, from the retail recording (`recordings/client/raw/creation-armor-in-game-setting-unfiltered.jsonl` seq 490: `6f000000 b3020000 06000000 00000000`). Sent nowhere else: an equip still sends the whole `0x006E` |
 | `0x0070` | hard mode | `hard_mode_unlocked` | same | ported |
-| `0x008A` | cartography data (counted, at most 262) | `cartography_data` | `instance_packets::cartography_data` | ported; ASURA's padding to 64 dwords is not sent: the client's side reads the counted length, and the rest arrived as `0x0000` messages (an empty trade window). Retail counts fewer than 64 (`recordings/client/feature/isle/arrive-and-tour.jsonl` seq 955, 21); a capture shows the client's struct, not the wire length |
+| `0x008A` | cartography data (at most 260) | `cartography_data` | `instance_packets::cartography_data` | ported, with ASURA's fault removed (2026-12-29): it sends 64 dwords whatever the count says, and the client reads those past the count as messages of their own - 40 `0x0000` trade requests at every load (`recordings/client/feature/vitals/kryta-map-change.jsonl`, and none in a recording of the live game). Found with Eden, which shows them as a trade window. Only the counted dwords are sent now. Retail counts fewer than 64 (`recordings/client/feature/isle/arrive-and-tour.jsonl` seq 955, 21); a capture shows the client's struct, not the wire length. Not yet seen on a client |
 | `0x008B` | map init start (14) | `map_init_start` | `instance_packets::map_init_start` | ported |
 | `0x0094` | unlocked lists (662) | `map_update_unlocked_list` | same | ported |
 | `0x0099` | map update current | `map_update_current` and its redirect form | `map_update_current`, 5 bytes, after a redirect too | ported; ASURA's twelve bytes after a redirect are the client's struct, not the wire |
@@ -298,11 +305,70 @@ server's side under `research/preforged/bin/`, which hold 3,656 conditions put o
   seconds of 312 Deep Wounds put on or taken off. The client moves current health by the difference.
 - Everyone else in the copy is sent the marks, the status word and the speed, not `0x0042`-`0x0044`.
 
-**Ported thin.** The ten conditions only. Weakness sends no `0x003B` (attributes), because this tree has no
-attributes to lower. Hexes, enchantments, weapon spells and stances, their marks and their status bits
-are not sent, nor the maintained enchantments' `0x003F`-`0x0041`. A player who enters while another has a
-condition is not told of it until it changes. Others are not sent a body's 42 and 44. Retail numbers its
+**Ported thin.** The ten conditions, and hexes and enchantments with their marks (1 and 13, and a second one
+for a Necromancer's or Mesmer's hex and two enchantments) and status bits. Weakness sends no `0x003B` (attributes), because this tree has no
+attributes to lower. A weapon spell's marks and the maintained enchantments' `0x003F`-`0x0041` are not
+sent. A player who enters is told the status word, the marks and the health rate of whoever is already there. Retail numbers its
 effects across the instance; here they are the body's own, the smallest number free.
+
+### A fight
+
+ASURA has none of this. The source is the recordings of the Isle's practice targets
+(`recordings/client/feature/isle/practice-target.jsonl`, `armour-suits.jsonl`, `master-of-damage.jsonl`), with
+Rurik for what they do not hold. Built in `game/src/Server/Packets/CombatPackets.rs`, sent by
+`game/src/Combat/Fight.rs`. *Own* is sent to the body's own player, the rest to everyone in the copy.
+
+| what happens | what is sent, in order |
+|---|---|
+| a swing begins | `0x0035` when the speed is not the one last told; `0x00A0` [4, attacker, target, 0]; own `0x009F` [8, attacker, 1] the first time |
+| it lands | `0x009F` [1, attacker, 0]; own `0x00CF` [attacker, 25]; `0x009F` [42, target, maximum] to a client that was not told it; `0x00A3` [16, or 17 when critical] |
+| a shot | `0x00A0` [4]; `0x00A4` as it leaves; where it arrives `0x00A7`, then `0x00CF` and `0x00A3` as above |
+| the attack ends | own `0x009F` [8, attacker, 0]; `0x009F` [3, attacker, 0] when a swing had begun |
+| the target is out of reach | `0x002B` when the speed differs, `0x002A` to the target; `0x0028` in reach |
+| health lost to a hit | own `0x00CF` [body, one per 1% of its maximum] |
+| 25 s after the last hit | own `0x00D0` |
+| healing | `0x00A3` [55, body, healer, part of its maximum] |
+
+**Ported thin.** No block, miss, dodge, obstruction, double strike or attack speed change is sent. What a
+second player sees of a fight is taken to be what the fighter sees less the *own* messages: no recording
+here holds a second player.
+
+### A skill used
+
+Sources: `own-skill.jsonl` seq 50-82 and 161, `practice-target.jsonl` seq 98-113, `master-of-damage.jsonl`, and
+Rurik. Built in `SkillPackets.rs`, sent by `game/src/Skills/Using.rs`.
+
+| what happens | what is sent, in order |
+|---|---|
+| it starts | own `0x00E4`, own `0x00A2` [62, -cost]; `0x00A0` [60, user, target, skill], or `0x009F` [60] without another target; own `0x009F` [8, 1] |
+| it is done | own `0x00E5`; `0x009F` [58]; `0x009F` [21, visual]; `0x00A4` and later `0x00A7` for a projectile; on each body `0x00A0` [20, visual] and what it does there; own `0x009F` [8, 0], [8, 1] |
+| the body is free | own `0x00E3`, `0x009F` [8, 0] |
+| it is back | own `0x00E6` |
+| it is stopped | `0x009F` [59]; own `0x00E2`, `0x009F` [8, 0] |
+| an instant one | own `0x00E4`, [62], `0x00E5`; `0x009F` [48, skill], [21]; what it does; own `0x00E3` |
+| an attack skill | own `0x00E4` when asked; with its swing own [62] or `0x00D2`, and `0x00A0` [50]; landed own `0x00E5`, `0x009F` [46], the hit, own `0x00E3` |
+
+**Ported thin.** `0x00E2` to `0x00E6` and `0x00D2` are sent only for a skill of the bar, and no character has a bar,
+so a client has not been sent them. What skills do is carried out in part
+(`docs/port/34-world-simulation.md`, "Fighting").
+
+### Death and return
+
+Sources: `master-of-hexes-death.jsonl` seq 329-408, a player's; `practice-target.jsonl` seq 307-313 and 553-557, a
+practice target's. Built in `DeathPackets.rs`, sent by `game/src/Combat/Death.rs`.
+
+| what happens | what is sent, in order |
+|---|---|
+| a player dies | own `0x00F1`, `0x009C` and `0x00EE` when it costs morale, `0x009F` [3], `0x00D0`, `0x0044` for each effect, [41], [43], [42], [44], the marks [7]; then `0x00F1` [0x10], `0x002D`, `0x0026` [4] |
+| 100 ms later | own `0x0180`, the countdown |
+| it returns | own `0x017E`, `0x00BA`, `0x0025`, `0x002C`, `0x00F1`, `0x00A2` [43], `0x009F` [8, 0], `0x00A2` [52], `0x009F` [54], `0x00A2` [55], `0x0026` [5] |
+| an NPC dies | 250 ms after the hit `0x00F1` [0x10], `0x0026` [8] |
+| it returns | `0x00F1` [0], `0x00A2` [55, 1.0], `0x0026` [9] |
+
+**Ported thin.** What the others see of a player's death and return is in no recording: they are sent
+`0x00F1`, `0x002D` and `0x0026`, and at its return also `0x002C` and [55]. Retail removes and creates agents around a
+returning player by range (seq 384-400), which this tree does not do. `0x009F` [32, 101, 0], seen at the killer, is not
+sent: what it means is not known. Nor is any message of a defeated party.
 
 ## 6. What the protocol audit says, in numbers
 

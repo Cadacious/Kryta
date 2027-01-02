@@ -47,16 +47,20 @@ pub struct MappedMaps {
 }
 
 /// How a map alias is compared: lower case, runs of spaces collapsed. GWPS's own rule for
-/// `/tp` (`GmCommand_ToAscii`), as the working implementation writes it (`chat.rs:115-120`).
+/// `/tp` (`GmCommand_ToAscii`), as the working implementation writes it (`chat.rs:115-120`). An apostrophe
+/// is left out as well: the game writes "Lion's Arch" and the map records "Lions Arch".
 pub fn alias_key(text: &str) -> String {
     text.to_lowercase()
+        .replace('\'', "")
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
 }
 
 /// The map `/tp` reaches: by its number, by its own name, or by one of its synonyms
-/// ([`crate::maps::synonyms`]), in that order.
+/// ([`crate::maps::synonyms`]), in that order; failing those, the first map with the typed text in a name
+/// or a synonym, as AzerothCore finds a place (`ObjectMgr::GetGameTele`, `ObjectMgr.cpp:9797-9818`). A map
+/// this world can load goes before one it cannot.
 ///
 /// GWPS's `/tp` knows a fixed table of names. Here a map's names are its own content (owner, 2026-12-29).
 /// The creation instance is not a place and is never answered.
@@ -72,6 +76,12 @@ pub fn find_map<'a>(argument: &str, maps: &'a [MapEntry], synonyms: &Synonyms) -
     places().find(|map| map.alias() == wanted).or_else(|| {
         let id = synonyms.find(&wanted)?;
         places().find(|map| map.id == id)
+    })
+    .or_else(|| {
+        let has = |map: &&MapEntry| {
+            map.alias().contains(&wanted) || synonyms.of(map.id).iter().any(|name| alias_key(name).contains(&wanted))
+        };
+        places().filter(|map| map.is_hostable()).find(has).or_else(|| places().find(has))
     })
 }
 
@@ -177,12 +187,29 @@ mod tests {
             map(0, map_kind::CREATION, "Character creation"),
         ];
         let synonyms = synonyms(19, "Sanctum Cay");
-        for typed in ["19", "sanctum cay outpost", "  Sanctum   CAY "] {
+        for typed in ["19", "sanctum cay outpost", "  Sanctum   CAY ", "sanctum"] {
             assert_eq!(find_map(typed, &maps, &synonyms).map(|map| map.id), Some(19), "{typed}");
         }
-        for typed in ["", "20", "sanctum", "0", "character creation"] {
+        for typed in ["", "20", "sanctuary", "0", "character creation"] {
             assert!(find_map(typed, &maps, &synonyms).is_none(), "{typed}");
         }
+    }
+
+    #[test]
+    fn a_part_of_a_name_finds_the_first_map_this_world_can_load() {
+        let mut maps = vec![
+            map(7, map_kind::OUTPOST, "Lions Arch Keep"),
+            map(19, map_kind::OUTPOST, "Sanctum Cay outpost"),
+            map(55, map_kind::OUTPOST, "Lions Arch"),
+            map(808, map_kind::OUTPOST, "Lions Arch - Halloween"),
+        ];
+        maps[0].file_id = 0;
+        let found = |typed: &str| find_map(typed, &maps, &synonyms(19, "The Cay")).map(|map| map.id);
+        assert_eq!(found("Sanctum Cay"), Some(19));
+        assert_eq!(found("the ca"), Some(19), "a part of a synonym");
+        assert_eq!(found("Lion's Arch"), Some(55), "a whole name goes before a part");
+        assert_eq!(found("lion"), Some(55), "a map that can be loaded goes first");
+        assert_eq!(found("keep"), Some(7), "one that cannot is still named, so the refusal can say so");
     }
 
     /// The chat half wraps at GWPS's own point: `100 <= used + needed` starts a continuation line indented

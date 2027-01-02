@@ -13,8 +13,8 @@
 //!
 //! ```text
 //! cargo run -p kryta-skill-seed -- --exe F:\GW\GW1\Gw.exe \
-//!   --names C:\Users\Apo\Py4GW_Reforged_Native\src\GW\skillbar\skill_names.cpp \
-//!   --heroai C:\Users\Apo\Py4GW_Reforged\Py4GWCoreLib\HeroAI\custom_skill_src \
+//!   --names %USERPROFILE%\Py4GW_Reforged_Native\src\GW\skillbar\skill_names.cpp \
+//!   --heroai %USERPROFILE%\Py4GW_Reforged\Py4GWCoreLib\HeroAI\custom_skill_src \
 //!   --wiki research\wiki-skills \
 //!   --out config\flavors\Vanilla\World\skills \
 //!   --report research\wiki-skills\wiki-against-client.txt

@@ -6,35 +6,45 @@
 //! (`MapMgr::Update`, `Maps/MapMgr.cpp:251`). Guild Wars instances every map, so a copy here is one
 //! outpost district or one party's explorable (R3, R4), opened and disposed by `Districts`.
 //!
-//! The copy holds each player's body from the moment the player enters it to the moment it leaves, as
-//! the reference's map holds its players in its grid (`Map::AddPlayerToMap`, `Map.cpp:258-285`;
-//! `Map::RemovePlayerFromMap`, `Map.cpp:719-737`): before it enters, the body is its session's, as a
-//! `Player` is its session's between `HandlePlayerLogin` and `AddPlayerToMap`.
+//! The copy holds every body in it, by agent id - the players' and everyone else's - as the reference's
+//! map holds its units in its grid (`Map::AddToMap`, `Map.cpp`). A player's body enters with the player
+//! and leaves with it (`Map::AddPlayerToMap`, `Map.cpp:258-285`; `Map::RemovePlayerFromMap`,
+//! `Map.cpp:719-737`): before it enters, the body is its session's, as a `Player` is its session's
+//! between `HandlePlayerLogin` and `AddPlayerToMap`.
+//!
+//! One step of the copy advances every body the same way, whoever it is: its effects, its
+//! regeneration, its skills, its attacks, its death and its return, and then the behaviours that drive
+//! the bodies no player does (`Map::Update`, `Unit::Update`). Only a player's walk is not here: its
+//! client's ticks advance it (`WorldSession::run_clock`).
 //!
 //! The players and their messages are what the world-wide registry held before
 //! (`ASURA/crates/asura-world/src/instance.rs:249-276`: `others`, `standing`, `broadcast`), now held by
 //! the copy they are in, so a copy only ever reaches its own players. Frames travel **plaintext**: every
 //! session scrambles what it writes with its own cipher.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
 
 use super::peers::{PeerView, Standing};
 use crate::agents::Agent;
+use crate::behaviour::{Happening, UnitAi};
+use crate::combat::Laws;
+use crate::globals::object_mgr::BodyRules;
+use crate::server::packets::{agent_packets, death_packets};
 use crate::server::world_socket::SessionQueues;
 
-/// One player inside the copy: the view others are told, its session's outgoing queue, and its body.
+/// One player inside the copy: the view others are told, which names its body, and its session's
+/// outgoing queue.
 struct Member {
     view: PeerView,
     outbox: Arc<SessionQueues>,
-    body: Option<Agent>,
 }
 
 impl Member {
     /// The view states where the body stands.
-    fn stand(&mut self) {
-        if let Some(body) = self.body.as_ref() {
+    fn stand(&mut self, body: Option<&Agent>) {
+        if let Some(body) = body {
             self.view.standing = Standing {
                 position: body.position,
                 plane: body.plane,
@@ -49,6 +59,16 @@ pub struct RunningCopy {
     map_id: u32,
     district: u32,
     members: BTreeMap<u32, Member>,
+    /// Every body in the copy, by agent id.
+    pub(crate) bodies: BTreeMap<u32, Agent>,
+    /// The projectiles in the air (`Combat/Fight.rs`).
+    pub(crate) shots: Vec<crate::combat::fight::FlyingShot>,
+    /// The maximum healths the clients were told of other bodies: player id, agent id.
+    told_max_health: BTreeSet<(u32, u32)>,
+    /// What drives the bodies no player does, by agent id (`Behaviour/UnitAI.rs`).
+    pub(crate) behaviours: BTreeMap<u32, Box<dyn UnitAi>>,
+    /// What happened to the bodies since their behaviours last heard.
+    pub(crate) happenings: Vec<(u32, Happening)>,
     /// How long this copy has run: the sum of every step the world handed it.
     elapsed: Duration,
     /// The last player number this copy handed out.
@@ -67,6 +87,11 @@ impl RunningCopy {
             map_id,
             district,
             members: BTreeMap::new(),
+            bodies: BTreeMap::new(),
+            shots: Vec::new(),
+            told_max_health: BTreeSet::new(),
+            behaviours: BTreeMap::new(),
+            happenings: Vec::new(),
             elapsed: Duration::ZERO,
             last_player: 0,
             last_agent: 0,
@@ -74,20 +99,42 @@ impl RunningCopy {
         }
     }
 
-    /// TEMPORARY - put the map's population in the copy, each agent with the next agent id
-    /// (`docs/port/34-world-simulation.md`, "A temporary demonstration").
-    pub fn populate(&mut self, population: Arc<crate::maps::population::Population>) {
+    /// TEMPORARY - put the map's population in the copy, each agent with the next agent id, and a body for
+    /// each that is alive (`docs/port/34-world-simulation.md`, "A temporary demonstration").
+    pub fn populate(&mut self, population: Arc<crate::maps::population::Population>, rules: &BodyRules) {
         let spawned = super::sight::spawn_all(&population, || self.allocate_agent());
+        for one in &spawned {
+            if let Some(body) = super::sight::body_of(&population, one, rules) {
+                self.bodies.insert(one.agent_id, body);
+            }
+        }
         self.population = Some((population, spawned));
     }
 
-    /// TEMPORARY - every agent of the population, as a load creates them: the frames before the
-    /// player's own `0x0059` and the ones after the load's `0x018E` (`Sight.rs`).
-    pub fn population_load_frames(&self) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
+    /// TEMPORARY - every agent of the population as it is now, as a load creates them: the frames before
+    /// the player's own `0x0059` and the ones after the load's `0x018E` (`Sight.rs`).
+    pub fn population_load_frames(&self, rules: &BodyRules) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
         match self.population.as_ref() {
-            Some((population, spawned)) => super::sight::load_frames(population, spawned),
+            Some((population, spawned)) => super::sight::load_frames(population, spawned, &self.bodies, rules),
             None => (Vec::new(), Vec::new()),
         }
+    }
+
+    /// What a client is told of a player's body it was just introduced to, beyond the introduction: the
+    /// status word, whether it is dead, and how its health stands. Nothing for a body with nothing on it.
+    pub fn present_state(&self, agent_id: u32, rules: &BodyRules) -> Vec<Vec<u8>> {
+        let Some(body) = self.bodies.get(&agent_id) else {
+            return Vec::new();
+        };
+        let mut frames = Vec::new();
+        if body.status_word() != 0 {
+            frames.push(agent_packets::agent_update_effects(agent_id, body.status_word()).1);
+        }
+        frames.extend(body.present_state(rules));
+        if body.combat.is_dead() {
+            frames.push(death_packets::agent_update_flags(agent_id, death_packets::FLAGS_DEAD_PLAYER));
+        }
+        frames
     }
 
     /// The next player number in this copy, counted from 1.
@@ -121,9 +168,146 @@ impl RunningCopy {
         self.district
     }
 
-    /// One step of the copy's clock, by the time the world hands it (`Map::Update`).
-    pub fn step(&mut self, diff: Duration) {
+    /// One step of the copy by the time the world hands it (`Map::Update`): every body advances by it,
+    /// then whoever can see a change is told.
+    pub fn step(&mut self, diff: Duration, laws: &Laws<'_>) {
         self.elapsed += diff;
+        for agent_id in self.agent_ids() {
+            self.update_body(agent_id, diff, laws);
+        }
+        self.step_deaths(laws);
+        self.step_shots(laws);
+        for agent_id in self.agent_ids() {
+            self.step_using(agent_id, laws);
+            self.step_attack(agent_id, laws);
+        }
+        self.run_behaviours(diff, laws);
+        for agent_id in self.agent_ids() {
+            self.tell_changes(agent_id, laws.rules);
+        }
+    }
+
+    /// One body's own time (`Unit::Update`): its effects run (`_UpdateSpells`), it regenerates over the
+    /// same time (`Player::RegenerateAll`), and a body no player walks goes on walking.
+    fn update_body(&mut self, agent_id: u32, diff: Duration, laws: &Laws<'_>) {
+        let Some(body) = self.bodies.get_mut(&agent_id).filter(|body| !body.combat.is_dead()) else {
+            return;
+        };
+        body.update_effects(diff);
+        body.unit.regenerate_all(diff, laws.rules);
+        if body.combat.is_player || body.motion.speed == 0.0 {
+            return;
+        }
+        let ms = u32::try_from(diff.as_millis()).unwrap_or(u32::MAX);
+        let mut orders = Vec::new();
+        for leg in body.advance(ms, |_, _, _| Vec::new()) {
+            if let Some((next, plane)) = leg.order {
+                let to = (next.pos.x, next.pos.y);
+                orders.push(agent_packets::agent_move_to_point(agent_id, to, next.pos.plane, plane).1);
+            }
+        }
+        if body.motion.speed == 0.0 {
+            self.happenings.push((agent_id, Happening::Arrived));
+        }
+        self.tell_all(&orders);
+    }
+
+    /// Tell what changed on a body since it was last told (`Object::BuildValuesUpdate`): its effects,
+    /// then its health and energy.
+    pub(crate) fn tell_changes(&mut self, agent_id: u32, rules: &BodyRules) {
+        let Some(body) = self.bodies.get_mut(&agent_id).filter(|body| !body.combat.is_dead()) else {
+            return;
+        };
+        let (effects, vitals) = (body.take_effect_update(), body.take_vitals_update(rules));
+        self.tell_owner(agent_id, &effects.own);
+        self.tell_others(agent_id, &effects.others);
+        self.tell_owner(agent_id, &vitals.own);
+        self.tell_others(agent_id, &vitals.others);
+        if vitals.max_health {
+            self.told_max_health.retain(|(_, of)| *of != agent_id);
+        }
+    }
+
+    /// Tell a body's maximum health to every client that has not been told it. Retail tells it with the
+    /// first hit a client sees on the body (`practice-target.jsonl` seq 142): a hit is a part of it. The
+    /// body's own player knows it from its load.
+    pub(crate) fn tell_max_health(&mut self, agent_id: u32) {
+        let Some(body) = self.bodies.get(&agent_id) else {
+            return;
+        };
+        let frame = agent_packets::agent_property_update_int(
+            agent_packets::AGENT_PROPERTY_HEALTH,
+            agent_id,
+            body.unit.max_health(),
+        );
+        for (player_id, member) in &self.members {
+            if member.view.agent_id != agent_id && self.told_max_health.insert((*player_id, agent_id)) {
+                member.outbox.send(std::slice::from_ref(&frame));
+            }
+        }
+    }
+
+    /// The security level of the player whose body this is; `None` for a body no player has.
+    pub fn security_of(&self, agent_id: u32) -> Option<common::common::AccountTypes> {
+        let mine = self.members.values().find(|member| member.view.agent_id == agent_id)?;
+        Some(mine.view.security)
+    }
+
+    /// Every agent id with a body here.
+    pub fn agent_ids(&self) -> Vec<u32> {
+        self.bodies.keys().copied().collect()
+    }
+
+    /// A body, by its agent id.
+    pub fn body(&self, agent_id: u32) -> Option<&Agent> {
+        self.bodies.get(&agent_id)
+    }
+
+    /// Run something against any body (`with_body` names a player's by the player).
+    pub fn with_agent<T>(&mut self, agent_id: u32, work: impl FnOnce(&mut Agent) -> T) -> Option<T> {
+        let answer = work(self.bodies.get_mut(&agent_id)?);
+        let body = self.bodies.get(&agent_id);
+        if let Some(member) = self.members.values_mut().find(|member| member.view.agent_id == agent_id) {
+            member.stand(body);
+        }
+        Some(answer)
+    }
+
+    /// The living bodies within `radius` of a point.
+    pub fn living_near(&self, at: (f32, f32), radius: f32) -> impl Iterator<Item = &Agent> {
+        self.bodies.values().filter(move |body| !body.combat.is_dead() && body.distance_to(at) <= radius)
+    }
+
+    /// The copy's clock in whole milliseconds, which every swing, skill and recharge runs by.
+    pub fn now(&self) -> u64 {
+        u64::try_from(self.elapsed.as_millis()).unwrap_or(u64::MAX)
+    }
+
+    /// Push frames to the player whose body this is, when it is one's.
+    pub(crate) fn tell_owner(&self, agent_id: u32, frames: &[Vec<u8>]) {
+        if !frames.is_empty() {
+            for member in self.members.values().filter(|member| member.view.agent_id == agent_id) {
+                member.outbox.send(frames);
+            }
+        }
+    }
+
+    /// Push frames to everyone but the player whose body this is.
+    pub(crate) fn tell_others(&self, agent_id: u32, frames: &[Vec<u8>]) {
+        if !frames.is_empty() {
+            for member in self.members.values().filter(|member| member.view.agent_id != agent_id) {
+                member.outbox.send(frames);
+            }
+        }
+    }
+
+    /// Push frames to everyone inside.
+    pub(crate) fn tell_all(&self, frames: &[Vec<u8>]) {
+        if !frames.is_empty() {
+            for member in self.members.values() {
+                member.outbox.send(frames);
+            }
+        }
     }
 
     /// How long this copy has run.
@@ -141,8 +325,9 @@ impl RunningCopy {
         body: Option<Agent>,
     ) -> Vec<PeerView> {
         let others = self.others(view.player_id);
-        let mut member = Member { view, outbox, body };
-        member.stand();
+        let mut member = Member { view, outbox };
+        member.stand(body.as_ref());
+        self.bodies.extend(body.map(|body| (member.view.agent_id, body)));
         self.members.insert(member.view.player_id, member);
         others
     }
@@ -168,19 +353,20 @@ impl RunningCopy {
             .collect()
     }
 
-    /// A player leaves, answering its view when it was inside.
+    /// A player leaves with its body, answering its view when it was inside.
     pub fn leave(&mut self, player_id: u32) -> Option<PeerView> {
-        self.members.remove(&player_id).map(|member| member.view)
+        let view = self.members.remove(&player_id)?.view;
+        self.bodies.remove(&view.agent_id);
+        self.told_max_health.retain(|(player, of)| *player != player_id && *of != view.agent_id);
+        Some(view)
     }
 
     /// Run something against a player's body, when the player is inside with one. Where the body stands
     /// afterwards is what a later introduction names, so it is the truth
     /// (`ASURA/crates/asura-world/src/instance.rs:249-255`, `standing`).
     pub fn with_body<T>(&mut self, player_id: u32, work: impl FnOnce(&mut Agent) -> T) -> Option<T> {
-        let member = self.members.get_mut(&player_id)?;
-        let answer = work(member.body.as_mut()?);
-        member.stand();
-        Some(answer)
+        let agent_id = self.members.get(&player_id)?.view.agent_id;
+        self.with_agent(agent_id, work)
     }
 
     /// Remember a new displayed title for players who enter later.
@@ -220,6 +406,7 @@ mod tests {
             agent_id: player_id,
             name: format!("player {player_id}"),
             account: [0; 16],
+            security: common::common::AccountTypes::Player,
             standing: Standing {
                 position: (1.0, 2.0),
                 plane: 0,
@@ -294,8 +481,10 @@ mod tests {
     #[test]
     fn a_step_advances_the_copy_s_own_clock() {
         let mut copy = RunningCopy::new(148, 1);
-        copy.step(Duration::from_millis(100));
-        copy.step(Duration::from_millis(50));
+        let (rules, skills, graphs) = Default::default();
+        let laws = Laws { rules: &rules, skills: &skills, graphs: &graphs };
+        copy.step(Duration::from_millis(100), &laws);
+        copy.step(Duration::from_millis(50), &laws);
         assert_eq!(copy.elapsed(), Duration::from_millis(150));
     }
 }

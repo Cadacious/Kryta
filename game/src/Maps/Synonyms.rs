@@ -112,9 +112,13 @@ impl Synonyms {
     }
 }
 
-/// Write a map's file whole, beside the old one first, so a stop in the middle leaves the old one.
+/// Write a map's file whole, beside the old one first, so a stop in the middle leaves the old one. A map with
+/// no synonym has no file.
 fn save(folder: &Path, names: &[String]) -> Result<(), String> {
     let path = folder.join(SYNONYMS_FILE);
+    if names.is_empty() {
+        return std::fs::remove_file(&path).map_err(|error| format!("{} cannot be removed: {error}", path.display()));
+    }
     let text = serde_json::to_string_pretty(&serde_json::json!({ "synonyms": names }))
         .map_err(|error| error.to_string())?;
     let fresh = folder.join("synonyms.json.new");
@@ -158,6 +162,7 @@ mod tests {
         assert_eq!(synonyms.remove("Sanctum cay"), Ok(19));
         assert!(synonyms.remove("Sanctum Cay").is_err());
         assert!(read().0.of(19).is_empty());
+        assert!(!folder.join(SYNONYMS_FILE).exists());
         std::fs::remove_dir_all(&root).ok();
     }
 

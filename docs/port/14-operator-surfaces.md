@@ -474,7 +474,7 @@ captures; the source tree is 800 files under `src/` and cannot build as shipped 
   audit line - are the closest match in the survey to the reference's `{name, handler, permission,
   Console::Yes}` row plus RBAC; and "playback" is only a real feature here, in the observer form.
 
-### prototype-offline (`research/prototype-offline-20261007-v1-apoguita-en`)
+### prototype-offline (`research/prototype-offline-20261007-v1-*-en`)
 
 A packaged WebGL2 viewer over eleven `Gw.dat`-derived scenes, with offline Rust decoders. Rust (66
 first-party files), Python 3, and ES modules; it runs.

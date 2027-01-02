@@ -2,9 +2,9 @@
 
 - **Status:** Accepted (owner's direction, 2026-10-30)
 - **Date:** 2026-10-30
-- On this machine: `C:\Users\Apo\Downloads\py4gw_stealth_game_thread_bridge.zip` and
+- On this machine: `%USERPROFILE%\Downloads\py4gw_stealth_game_thread_bridge.zip` and
   `py4gw_stealth_game_thread_bridge_callbacks.zip` (the hardened ABI v3 build), over the Py4GW native
-  tree at `C:\Users\Apo\Desktop\Py4GW`.
+  tree at `%USERPROFILE%\Desktop\Py4GW`.
 
 ## Context
 

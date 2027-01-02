@@ -8,12 +8,12 @@
 //! degeneration, its maximum health, its speed and the status word its client is sent are all worked out
 //! from the list ([`ActiveEffects`]), so taking an effect off undoes exactly what it did.
 //!
-//! **What is carried today: the ten conditions.** Of what they change, health degeneration, maximum
-//! health and movement speed act. The rest is on the body, timed and shown, and does nothing yet: the
-//! misses of Blind, the casting of Dazed, the damage and attributes of Weakness, the armor of Cracked
-//! Armor, the healing of Deep Wound and the spreading of Disease wait for attacks, casting, attributes,
-//! armor and healing (`docs/port/34-world-simulation.md`). Hexes, enchantments and the other kinds are not
-//! carried yet and are refused.
+//! **What is carried today.** Every skill that leaves something in force for a time the record states:
+//! conditions, hexes, enchantments, stances, shouts and the other kinds. Of what they change, health
+//! regeneration and degeneration, maximum health and movement speed act. The rest is on the body, timed and
+//! shown, and does nothing yet: the misses of Blind, the casting of Dazed, the damage and attributes of
+//! Weakness, the armor of Cracked Armor, the healing of Deep Wound, the spreading of Disease, and every
+//! change that depends on a condition or on a count (`docs/port/34-world-simulation.md`).
 //!
 //! **The same skill twice** (28 live recordings, 1,611 conditions put on a body that had that condition):
 //! AzerothCore's rule is the one they show. The same skill from the same caster renews the effect that is
@@ -26,10 +26,15 @@ use std::time::Duration;
 use super::does::{Change, Part, PartKind, Source};
 use super::factory::{Amount, amount};
 use super::record::Skill;
+use crate::combat::rules::MovementRules;
 use crate::data_stores::skill_table::SkillRecord;
 
 /// The record's type column for a condition (Bleeding, 478, and the nine others).
 pub const CONDITION_TYPE: u32 = 8;
+/// The same for a hex.
+pub const HEX_TYPE: u32 = 4;
+/// The same for an enchantment.
+pub const ENCHANTMENT_TYPE: u32 = 6;
 
 /// The bits of `0x00F1`, the status word (`docs/port/28-skill-system.md`, the effect messages;
 /// `docs/evidence/recordings-2026-12-02/isle-conditions-torches-death.md`). The client colours the health
@@ -45,6 +50,14 @@ pub mod status {
     pub const DEEP_WOUND: u32 = 0x0020;
     /// Poison or Disease: the bar is green.
     pub const POISON_OR_DISEASE: u32 = 0x0040;
+    /// The body is dead.
+    pub const DEAD: u32 = 0x0010;
+    /// Any enchantment.
+    pub const ENCHANTED: u32 = 0x0080;
+    /// A hex that degenerates health.
+    pub const DEGENERATING_HEX: u32 = 0x0400;
+    /// Any hex.
+    pub const HEXED: u32 = 0x0800;
 }
 
 /// What the client is shown for a condition: its bit beside [`status::CONDITION`], and the mark that
@@ -63,66 +76,100 @@ const CONDITIONS: [(u32, u32, Option<u32>); 10] = [
     (2077, 0, Some(29)),                        // Cracked Armor
 ];
 
+/// The mark every hex shows, and the one the hexes of a profession add: Necromancer, Mesmer. Read over
+/// every live recording that shows one (`docs/port/09-parity-audit.md`, "Effects other than conditions").
+const HEX_MARK: u32 = 1;
+const HEX_MARKS_OF_PROFESSION: [(u8, u32); 2] = [(4, 9), (5, 4)];
+/// The mark every enchantment shows, and the only two skills seen to add their own.
+const ENCHANTMENT_MARK: u32 = 13;
+const ENCHANTMENT_MARKS: [(u32, u32); 2] = [(160, 11), (984, 18)];
+
+/// What a skill in force shows: its bits of the status word, and its marks.
+fn shown(skill: &Skill, degenerates: bool) -> (u32, Vec<u32>) {
+    match skill.client.skill_type {
+        CONDITION_TYPE => match CONDITIONS.iter().find(|(id, _, _)| *id == skill.id) {
+            Some((_, bit, mark)) => (status::CONDITION | bit, mark.iter().copied().collect()),
+            None => (status::CONDITION, Vec::new()),
+        },
+        HEX_TYPE => {
+            let of = HEX_MARKS_OF_PROFESSION.iter().find(|(of, _)| *of == skill.client.profession);
+            let bits = status::HEXED | if degenerates { status::DEGENERATING_HEX } else { 0 };
+            (bits, std::iter::once(HEX_MARK).chain(of.map(|(_, mark)| *mark)).collect())
+        }
+        ENCHANTMENT_TYPE => {
+            let own = ENCHANTMENT_MARKS.iter().find(|(id, _)| *id == skill.id);
+            (status::ENCHANTED, std::iter::once(ENCHANTMENT_MARK).chain(own.map(|(_, mark)| *mark)).collect())
+        }
+        // A stance, a shout, a preparation: retail shows nothing on the body.
+        _ => (0, Vec::new()),
+    }
+}
+
 /// One change an effect makes to its body: AzerothCore's `AuraEffect`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EffectChange {
-    /// Health degeneration, in pips.
-    HealthDegeneration {
-        /// How many pips are lost.
-        pips: u32,
-    },
+    /// Health gained or lost, in pips.
+    HealthPips(i32),
     /// Maximum health lowered by a part of itself.
-    MaximumHealth {
+    MaximumHealthLost {
         /// How much of it, in percent.
         percent: u32,
         /// The most health it takes.
         cap: Option<u32>,
     },
-    /// Movement slowed.
-    MovementSpeed {
-        /// By how much, in percent.
-        percent: u32,
-    },
+    /// Maximum health raised by a number of points.
+    MaximumHealthGained(u32),
+    /// Movement speed, in percent of the body's own.
+    MovementSpeed(u32),
 }
 
 impl EffectChange {
-    /// The change a skill's file states, at a rank. `None` is a change this server does not act on yet;
-    /// an error is one it acts on whose amount does not read.
+    /// The change a skill's file states, at a rank. `None` is a change this server does not act on yet:
+    /// another subject, one that depends on a condition, a count or other bodies, or one the caster gets.
+    /// An error is one it acts on whose amount does not read.
     fn read(change: &Change, record: &SkillRecord, rank: u32) -> Result<Option<Self>, String> {
-        let lowered = |kind: PartKind| -> Result<Option<u32>, String> {
-            match change.by.iter().find(|part| part.part == kind) {
-                Some(part) => part_amount(part, record, rank).map(Some),
-                None => Ok(None),
-            }
-        };
-        let needed = |kind: PartKind| {
-            lowered(kind)?.ok_or_else(|| format!("{} states no {}", change.change.is, kind.name()))
-        };
-        // Each is a loss, written with its sign: "-3", "-20%", "-50%". A gain is another subject.
-        let is_loss = change
-            .by
-            .iter()
-            .any(|part| matches!(part.part, PartKind::Base | PartKind::Percent) && part.value.starts_with('-'));
-        if !is_loss {
+        // Bleeding, Poison and Disease name the fleshy bodies they act on. No body states yet that it is
+        // not one, so they act on every body.
+        if change.conditions.iter().any(|condition| condition.is != "creature_type" || !condition.says.contains("fleshy"))
+            || change.applies_to.is_some()
+            || change.change.says.contains("caster")
+            || change.by.iter().any(|part| !matches!(part.part, PartKind::Base | PartKind::Percent | PartKind::Cap))
+        {
             return Ok(None);
         }
-        Ok(match change.change.is.as_str() {
-            "health_degeneration" => Some(Self::HealthDegeneration { pips: needed(PartKind::Base)? }),
-            "maximum_health" => Some(Self::MaximumHealth {
-                percent: needed(PartKind::Percent)?.min(100),
-                cap: lowered(PartKind::Cap)?,
+        let of = |kind: PartKind| change.by.iter().find(|part| part.part == kind);
+        let (base, percent) = (of(PartKind::Base), of(PartKind::Percent));
+        let pips = |part: &Part| -> Result<i32, String> {
+            i32::try_from(part_amount(part, record, rank)?).map_err(|error| error.to_string())
+        };
+        Ok(match (change.change.is.as_str(), base, percent) {
+            // Always a loss, whether the file writes it "-3" or "1...3".
+            ("health_degeneration", Some(base), None) => Some(Self::HealthPips(-pips(base)?)),
+            ("health_regeneration", Some(base), None) if !is_loss(base) => Some(Self::HealthPips(pips(base)?)),
+            ("maximum_health", None, Some(percent)) if is_loss(percent) => Some(Self::MaximumHealthLost {
+                percent: part_amount(percent, record, rank)?.min(100),
+                cap: of(PartKind::Cap).map(|cap| part_amount(cap, record, rank)).transpose()?,
             }),
-            "movement_speed" => Some(Self::MovementSpeed {
-                percent: needed(PartKind::Percent)?.min(100),
-            }),
+            ("maximum_health", Some(base), None) if !is_loss(base) => {
+                Some(Self::MaximumHealthGained(part_amount(base, record, rank)?))
+            }
+            ("movement_speed", None, Some(percent)) => {
+                let by = part_amount(percent, record, rank)?;
+                Some(Self::MovementSpeed(if is_loss(percent) { 100 - by.min(100) } else { 100 + by }))
+            }
             _ => None,
         })
     }
 }
 
-/// A part's number without its sign: the record's amount at the rank, or the fixed number the file
-/// writes.
-fn part_amount(part: &Part, record: &SkillRecord, rank: u32) -> Result<u32, String> {
+/// Whether a file writes an amount as a loss: "-66%", "50% slower".
+fn is_loss(part: &Part) -> bool {
+    part.value.starts_with('-') || part.value.contains("slower")
+}
+
+/// A part's number without its sign and its words: the record's amount at the rank, or the fixed number
+/// the file writes ("-50%", "25% faster", "+10").
+pub(super) fn part_amount(part: &Part, record: &SkillRecord, rank: u32) -> Result<u32, String> {
     let from_record = |which| {
         amount(record, which, rank)
             .ok_or_else(|| format!("the record holds no {} for {:?}", part.from.name(), part.value))
@@ -134,7 +181,9 @@ fn part_amount(part: &Part, record: &SkillRecord, rank: u32) -> Result<u32, Stri
         Source::Fixed => part
             .value
             .trim_start_matches(['-', '+'])
-            .trim_end_matches('%')
+            .split(|letter: char| !letter.is_ascii_digit())
+            .next()
+            .unwrap_or_default()
             .parse()
             .map_err(|_| format!("{:?} is not a number", part.value)),
         Source::Code | Source::Other => Err(format!("{:?} comes from no amount", part.value)),
@@ -157,28 +206,48 @@ pub struct ActiveEffect {
     /// How long is left (`Aura::GetDuration`).
     pub remaining: Duration,
     changes: Vec<EffectChange>,
+    unread: Vec<String>,
     status: u32,
-    mark: Option<u32>,
+    marks: Vec<u32>,
 }
 
 impl ActiveEffect {
     /// A skill as an effect at a rank, for its own duration; or why it cannot be one.
     pub fn new(skill: &Skill, caster: u32, rank: u32) -> Result<Self, String> {
-        let shown = CONDITIONS.iter().find(|(id, _, _)| *id == skill.id);
-        let Some((_, bit, mark)) = shown.filter(|_| skill.client.skill_type == CONDITION_TYPE) else {
-            return Err(format!("{} ({}) is not an effect this server puts on a body yet", skill.name, skill.id));
-        };
-        let seconds = amount(&skill.client, Amount::Duration, rank)
+        Self::named(skill, None, caster, rank, None)
+    }
+
+    /// One of the things a skill leaves in force, by the name its file gives it - a skill may leave two,
+    /// on two bodies - for `seconds`, or for the skill's own duration.
+    pub fn named(
+        skill: &Skill,
+        name: Option<&str>,
+        caster: u32,
+        rank: u32,
+        seconds: Option<u32>,
+    ) -> Result<Self, String> {
+        let left: Vec<_> = skill
+            .does
+            .iter()
+            .flat_map(|does| does.lasting.iter())
+            .filter(|lasting| name.is_none_or(|name| lasting.name == name))
+            .collect();
+        if left.is_empty() && skill.client.skill_type != CONDITION_TYPE {
+            return Err(format!("{} ({}) leaves nothing in force", skill.name, skill.id));
+        }
+        let seconds = seconds
+            .or_else(|| amount(&skill.client, Amount::Duration, rank))
             .filter(|seconds| *seconds > 0)
             .ok_or_else(|| format!("{} ({}) states no duration", skill.name, skill.id))?;
-        let mut changes = Vec::new();
-        for lasting in skill.does.iter().flat_map(|does| does.lasting.iter()) {
-            for change in &lasting.changes {
-                let read = EffectChange::read(change, &skill.client, rank)
-                    .map_err(|error| format!("{} ({}): {error}", skill.name, skill.id))?;
-                changes.extend(read);
+        let (mut changes, mut unread) = (Vec::new(), Vec::new());
+        for change in left.iter().flat_map(|lasting| lasting.changes.iter()) {
+            match EffectChange::read(change, &skill.client, rank) {
+                Ok(read) => changes.extend(read),
+                Err(why) => unread.push(why),
             }
         }
+        let degenerates = changes.iter().any(|change| matches!(change, EffectChange::HealthPips(pips) if *pips < 0));
+        let (status, marks) = shown(skill, degenerates);
         let duration = Duration::from_secs(u64::from(seconds));
         Ok(Self {
             skill_id: skill.id,
@@ -188,14 +257,20 @@ impl ActiveEffect {
             duration,
             remaining: duration,
             changes,
-            status: status::CONDITION | bit,
-            mark: *mark,
+            unread,
+            status,
+            marks,
         })
     }
 
-    /// The mark properties 6 and 7 show for it.
-    pub fn mark(&self) -> Option<u32> {
-        self.mark
+    /// The changes it does not make because their amount does not read, and why.
+    pub fn unread(&self) -> &[String] {
+        &self.unread
+    }
+
+    /// The marks properties 6 and 7 show for it.
+    pub fn marks(&self) -> &[u32] {
+        &self.marks
     }
 }
 
@@ -274,52 +349,71 @@ impl ActiveEffects {
 
     /// Whether an effect on the body shows this mark.
     pub fn shows(&self, mark: u32) -> bool {
-        self.owned.iter().any(|own| own.mark == Some(mark))
+        self.owned.iter().any(|own| own.marks.contains(&mark))
     }
 
-    /// The pips of health degeneration: every skill's, each counted once at its strongest.
-    pub fn degeneration_pips(&self) -> u32 {
-        let mut by_skill = std::collections::BTreeMap::new();
+    /// The pips of health every effect gives and takes together, each skill counted once in each
+    /// direction at its strongest.
+    pub fn health_pips(&self) -> i32 {
+        let mut by_skill: std::collections::BTreeMap<u32, (i32, i32)> = std::collections::BTreeMap::new();
         for own in &self.owned {
             for change in &own.changes {
-                if let EffectChange::HealthDegeneration { pips } = change {
-                    let strongest: &mut u32 = by_skill.entry(own.skill_id).or_default();
-                    *strongest = (*strongest).max(*pips);
+                if let EffectChange::HealthPips(pips) = change {
+                    let (taken, given) = by_skill.entry(own.skill_id).or_default();
+                    *taken = (*taken).min(*pips);
+                    *given = (*given).max(*pips);
                 }
             }
         }
-        by_skill.values().sum()
+        by_skill.values().map(|(taken, given)| taken + given).sum()
     }
 
-    /// How much maximum health the effects take from a body whose maximum is `max_health` without them.
-    /// Only Deep Wound does today.
-    pub fn maximum_health_lost(&self, max_health: u32) -> u32 {
-        self.changes()
-            .filter_map(|change| match change {
-                EffectChange::MaximumHealth { percent, cap } => {
-                    let part = u64::from(max_health) * u64::from(*percent) / 100;
-                    let part = u32::try_from(part).unwrap_or(u32::MAX);
-                    Some(cap.map_or(part, |cap| part.min(cap)))
+    /// Maximum health with the effects, of a body whose maximum is `max_health` without them: the largest
+    /// part lost (Deep Wound), and every skill's points gained once.
+    pub fn maximum_health(&self, max_health: u32) -> u32 {
+        let lost = self.changes().filter_map(|(_, change)| match change {
+            EffectChange::MaximumHealthLost { percent, cap } => {
+                let part = u64::from(max_health) * u64::from(*percent) / 100;
+                let part = u32::try_from(part).unwrap_or(u32::MAX);
+                Some(cap.map_or(part, |cap| part.min(cap)))
+            }
+            _ => None,
+        });
+        let mut gained = std::collections::BTreeMap::new();
+        for (skill, change) in self.changes() {
+            if let EffectChange::MaximumHealthGained(points) = change {
+                let most: &mut u32 = gained.entry(skill).or_default();
+                *most = (*most).max(*points);
+            }
+        }
+        max_health
+            .saturating_sub(lost.max().unwrap_or(0))
+            .saturating_add(gained.values().fold(0, |sum: u32, points| sum.saturating_add(*points)))
+    }
+
+    /// The body's speed with the effects, in percent of its own: every skill's multiplied together, held
+    /// between the flavor's limits. One effect that alone slows more than the limit keeps its own amount
+    /// (`movement-rules.json`).
+    pub fn speed_percent(&self, limits: &MovementRules) -> f32 {
+        let mut by_skill: std::collections::BTreeMap<u32, u32> = std::collections::BTreeMap::new();
+        for (skill, change) in self.changes() {
+            if let EffectChange::MovementSpeed(percent) = change {
+                let furthest = by_skill.entry(skill).or_insert(*percent);
+                if percent.abs_diff(100) > furthest.abs_diff(100) {
+                    *furthest = *percent;
                 }
-                _ => None,
-            })
-            .max()
-            .unwrap_or(0)
+            }
+        }
+        if by_skill.is_empty() {
+            return 100.0;
+        }
+        let together = by_skill.values().fold(100.0, |speed, percent| speed * *percent as f32 / 100.0);
+        let slowest_alone = by_skill.values().copied().min().unwrap_or(100) as f32;
+        together.min(limits.fastest_percent).max(limits.slowest_percent.min(slowest_alone))
     }
 
-    /// How much slower the body moves, in percent. Only Crippled slows today.
-    pub fn slowed_percent(&self) -> u32 {
-        self.changes()
-            .filter_map(|change| match change {
-                EffectChange::MovementSpeed { percent } => Some(*percent),
-                _ => None,
-            })
-            .max()
-            .unwrap_or(0)
-    }
-
-    fn changes(&self) -> impl Iterator<Item = &EffectChange> {
-        self.owned.iter().flat_map(|own| own.changes.iter())
+    fn changes(&self) -> impl Iterator<Item = (u32, &EffectChange)> {
+        self.owned.iter().flat_map(|own| own.changes.iter().map(|change| (own.skill_id, change)))
     }
 }
 
@@ -352,12 +446,12 @@ pub(crate) mod tests {
     #[test]
     fn the_ten_conditions_read_from_their_files() {
         let changes = |id| effect(id, 1).changes;
-        assert_eq!(changes(478), [EffectChange::HealthDegeneration { pips: 3 }]);
-        assert_eq!(changes(480), [EffectChange::HealthDegeneration { pips: 7 }]);
-        assert_eq!(changes(483), [EffectChange::HealthDegeneration { pips: 4 }]);
-        assert_eq!(changes(484), [EffectChange::HealthDegeneration { pips: 4 }]);
-        assert_eq!(changes(481), [EffectChange::MovementSpeed { percent: 50 }]);
-        assert_eq!(changes(482), [EffectChange::MaximumHealth { percent: 20, cap: Some(100) }]);
+        assert_eq!(changes(478), [EffectChange::HealthPips(-3)]);
+        assert_eq!(changes(480), [EffectChange::HealthPips(-7)]);
+        assert_eq!(changes(483), [EffectChange::HealthPips(-4)]);
+        assert_eq!(changes(484), [EffectChange::HealthPips(-4)]);
+        assert_eq!(changes(481), [EffectChange::MovementSpeed(50)]);
+        assert_eq!(changes(482), [EffectChange::MaximumHealthLost { percent: 20, cap: Some(100) }]);
         for shown_only in [479, 485, 486, 2077] {
             assert_eq!(changes(shown_only), []);
         }
@@ -382,18 +476,18 @@ pub(crate) mod tests {
         let mut effects = ActiveEffects::default();
         effects.insert(effect(480, 1));
         effects.insert(effect(480, 2));
-        assert_eq!(effects.degeneration_pips(), 7, "two Burnings are one");
+        assert_eq!(effects.health_pips(), -7, "two Burnings are one");
         effects.insert(effect(478, 1));
-        assert_eq!(effects.degeneration_pips(), 10);
+        assert_eq!(effects.health_pips(), -10);
     }
 
     #[test]
     fn a_deep_wound_takes_a_fifth_and_never_more_than_its_cap() {
         let mut effects = ActiveEffects::default();
-        assert_eq!(effects.maximum_health_lost(460), 0);
+        assert_eq!(effects.maximum_health(460), 460);
         effects.insert(effect(482, 1));
-        assert_eq!(effects.maximum_health_lost(460), 92);
-        assert_eq!(effects.maximum_health_lost(900), 100);
+        assert_eq!(effects.maximum_health(460), 368);
+        assert_eq!(effects.maximum_health(900), 800);
     }
 
     #[test]
@@ -420,5 +514,78 @@ pub(crate) mod tests {
         assert_eq!(effects.update(Duration::from_millis(1)), [burning]);
         effects.remove(burning);
         assert_eq!(effects.insert(effect(484, 1)), 1);
+    }
+
+    /// A skill of the flavor, by its folder.
+    pub(crate) fn skill(id: u32) -> Skill {
+        fn find(folder: &std::path::Path, id: u32) -> Option<std::path::PathBuf> {
+            for entry in std::fs::read_dir(folder).ok()?.flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    if crate::skills::catalog::folder_id(&path) == Some(id) {
+                        return Some(path);
+                    }
+                    if let Some(found) = find(&path, id) {
+                        return Some(found);
+                    }
+                }
+            }
+            None
+        }
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../config/flavors/Vanilla/World/skills");
+        let home = find(&root, id).expect("the skill has a folder");
+        let text = std::fs::read_to_string(home.join("skill.json")).expect("its file reads");
+        Skill::from_json(&text).expect("its file is a skill")
+    }
+
+    /// Putrid Bile, as `own-skill.jsonl` seq 67-71 shows it: marks 1 and 9, 0xC00, and its pips.
+    #[test]
+    fn a_hex_shows_and_degenerates() {
+        let hex = ActiveEffect::new(&skill(2058), 1, 15).expect("an effect");
+        assert_eq!((hex.status, hex.marks()), (0xC00, &[1, 9][..]));
+        assert_eq!(hex.changes, [EffectChange::HealthPips(-3)]);
+        assert_eq!(hex.duration, Duration::from_secs(25));
+    }
+
+    #[test]
+    fn a_speed_is_multiplied_and_held_to_its_limits() {
+        let limits = MovementRules { fastest_percent: 134.0, slowest_percent: 50.0 };
+        let with = |speeds: &[u32]| {
+            let mut effects = ActiveEffects::default();
+            for (at, percent) in speeds.iter().enumerate() {
+                let mut one = effect(481, 1);
+                one.skill_id = at as u32;
+                one.changes = vec![EffectChange::MovementSpeed(*percent)];
+                effects.insert(one);
+            }
+            effects.speed_percent(&limits)
+        };
+        assert_eq!(with(&[]), 100.0);
+        assert!((with(&[133, 67]) - 89.11).abs() < 0.01, "the wiki's Flail and \"Fall Back!\"");
+        assert_eq!(with(&[133, 125]), 134.0);
+        assert_eq!(with(&[50, 50]), 50.0);
+        assert_eq!(with(&[34]), 34.0, "one effect alone may slow more than the limit");
+    }
+
+    /// Every skill of the flavor that leaves something in force can be put on a body, but for those that
+    /// state no duration; and of the changes they make, the amounts of these twelve skills do not read.
+    #[test]
+    fn every_lasting_skill_of_the_flavor_reads() {
+        let catalog = Catalog::load(std::path::Path::new("../config/flavors/Vanilla/World/skills")).expect("the skills read");
+        let (mut read, mut unread) = (0, Vec::new());
+        for skill in catalog.iter().filter(|skill| skill.does.as_ref().is_some_and(|does| !does.lasting.is_empty())) {
+            match ActiveEffect::new(skill, 1, 12) {
+                Ok(effect) => {
+                    read += 1;
+                    if !effect.unread().is_empty() {
+                        unread.push(skill.id);
+                    }
+                }
+                Err(why) => assert!(why.contains("no duration"), "{why}"),
+            }
+        }
+        unread.sort_unstable();
+        assert!(read > 400, "{read} read");
+        assert_eq!(unread, [108, 125, 214, 233, 1039, 1315, 1433, 1598, 1682, 2102, 2771, 2880]);
     }
 }

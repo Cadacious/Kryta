@@ -4,7 +4,7 @@ Research and owner clarification recorded 2026-11-02. The shared mechanics/behav
 
 ## Rurik source review
 
-Checkout reviewed: C:/Users/Apo/Documents/GitHub/Rurik at commit
+Checkout reviewed: ../Rurik at commit
 0710df3b5cb068362c61120820753e59a36dd149.
 Paths and line numbers below refer to that revision, not ASURA. Rurik's source is the only
 witness for these implementation findings. No Rurik server, tests, or client session was run

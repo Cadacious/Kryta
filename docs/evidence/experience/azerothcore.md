@@ -1,7 +1,7 @@
 # Experience in AzerothCore
 
 A survey of how AzerothCore implements experience, read from
-`C:\Users\Apo\Documents\GitHub\WowWarband` (mod-playerbots/azerothcore-wotlk at `30a36ec4d`).
+`../WowWarband` (mod-playerbots/azerothcore-wotlk at `30a36ec4d`).
 Paths are relative to that tree. Facts only; every claim cites `path:line`.
 
 ## 1. Formulas (`Acore::XP`)

@@ -11,10 +11,10 @@ asserted is law until he corrects it, an evidenced fact names its witness, a con
 rows, and a suspect rule may not be depended on without raising it. Where this file and a capture or the
 client disagree, the client wins and the disagreement is reported (`AGENTS.md`, rule 3).
 
-**Where a witness lives.** `Eden/`, `Rurik/` and `ASURA/` are under `C:\Users\Apo\Documents\GitHub\`,
+**Where a witness lives.** `Eden/`, `Rurik/` and `ASURA/` are under `../`,
 with copies under this repository's `research/` (`docs/research-sources.md`); `ASURA_testfork/`,
 `OpenTyria/`, `entice/`, `preforged-source/` and `preservation-main/` are under `research/` only;
-`Py4GW_Stealth/` is `C:\Users\Apo\Py4GW_Stealth`, and a bare `context/` (its `py4gw/context/`) or
+`Py4GW_Stealth/` is `%USERPROFILE%\Py4GW_Stealth`, and a bare `context/` (its `py4gw/context/`) or
 `tests/` path in a Py4GW row is inside it; `recordings/` and `config/` are this repository's own.
 
 **What it is not.** It is not a port order, not an architecture, and not a list of features to build in
@@ -292,7 +292,7 @@ Round 6 of the ledger's questions and answers.
 | E26 | **Player trade as data:** a trade context with both offers, item offers, and initiated/offered/accepted states; the client knows the trade's shape, not the rules about what may be offered | `Py4GW_Stealth/py4gw/context/trade_context.py:100-234` |
 
 Rows E27-E84 were added on 2026-11-02, read from Eden's reverse-engineering documents at
-`C:\Users\Apo\Documents\GitHub\Eden`; each witness is the line cited. They answer at the wire
+`../Eden`; each witness is the line cited. They answer at the wire
 level the questions the rule rows R1-R56 left open.
 
 ### Travel, districts, instances, and the connections (2026-11-02)
@@ -617,7 +617,7 @@ Read from a recording of the retail client on a live server, in answer to R97.
 ## Contradicted
 
 The paths in the *Contradicted* and *Suspect* tables are ASURA's: `asura-world/src/` is in
-`C:\Users\Apo\Documents\GitHub\ASURA\crates\`, and `docs/22-world-model.md`, `docs/plans.md`,
+`../ASURA/crates/`, and `docs/22-world-model.md`, `docs/plans.md`,
 `docs/35` and `docs/36` are archived under `docs/evidence/asura-history/docs/`.
 
 | # | what was believed | the assertion | where the belief lives |
