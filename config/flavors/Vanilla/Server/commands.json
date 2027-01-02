@@ -67,6 +67,11 @@
       "help": "<c=@Label>Syntax:</c> /effect remove #skillid\r\n\r\nRemove the effect of skill #skillid from the selected character or creature. If nothing is selected, from yourself. /effect remove all removes every effect."
     },
     {
+      "name": "guild create",
+      "security": 0,
+      "help": "<c=@Label>Syntax:</c> /guild create\r\n\r\nOpen the Guild Registration window, where you name a guild and its tag."
+    },
+    {
       "name": "help",
       "security": 0,
       "help": "<c=@Label>Syntax:</c> /help [$command]\r\n\r\nDisplay usage instructions for the given $command. If no $command provided show list available commands."
@@ -117,6 +122,11 @@
       "help": "<c=@Label>Syntax:</c> /modify energy max #energy\r\n\r\nSet the maximum energy of the selected player; current energy moves by the same amount. If no player is selected, set your own."
     },
     {
+      "name": "modify experience",
+      "security": 2,
+      "help": "<c=@Label>Syntax:</c> /modify experience #total\r\n\r\nSet your character's total experience. The level and the skill points follow from it."
+    },
+    {
       "name": "modify health",
       "security": 2,
       "help": "<c=@Label>Syntax:</c> /modify health #health\r\n\r\nSet the current health of the selected player, never above the maximum. If no player is selected, set your own. /modify health max sets the maximum."
@@ -135,6 +145,11 @@
       "name": "p",
       "security": 0,
       "help": "<c=@Label>Syntax:</c> /p $message\r\n\r\nSay $message on Team chat."
+    },
+    {
+      "name": "resign",
+      "security": 0,
+      "help": "<c=@Label>Syntax:</c> /resign\r\n\r\nGive up in an explorable area: you die, and when everyone in the party has resigned its leader can return it to the outpost."
     },
     {
       "name": "revive",
@@ -215,6 +230,11 @@
       "name": "whisper",
       "security": 0,
       "help": "<c=@Label>Syntax:</c> /whisper $name, $message\r\n\r\nSend $message to the player named $name, wherever that player is."
+    },
+    {
+      "name": "xp",
+      "security": 0,
+      "help": "<c=@Label>Syntax:</c> /xp\r\n\r\nShow your experience, level and skill points."
     }
   ]
 }

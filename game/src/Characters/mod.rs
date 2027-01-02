@@ -16,6 +16,9 @@ pub mod repository;
 #[path = "Equipping.rs"]
 pub mod equipping;
 
+#[path = "Experience.rs"]
+pub mod experience;
+
 
 #[path = "Sheet.rs"]
 pub mod sheet;

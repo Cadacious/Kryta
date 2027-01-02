@@ -1,7 +1,7 @@
 # The combat AI: what is ported from HeroAI
 
 **Nothing on this page is built.** It is the plan and the checklist, settled by the owner on
-2027-01-01 and set aside until the party work is merged. What the AI will stand on - bodies that
+2027-01-01 and set aside until the party work (pull request 1) is merged. What the AI will stand on - bodies that
 fight, use skills, die and return, and the hook a behaviour plugs into - is built, and is
 `docs/port/34-world-simulation.md`, "Fighting: what a combat AI stands on".
 

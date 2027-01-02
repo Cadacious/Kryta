@@ -173,6 +173,8 @@ struct ContentFiles {
     worn_slots: String,
     /// `CommandsFile`.
     commands: String,
+    /// `GuildsFile`.
+    guilds: String,
 }
 
 /// What the listener and the world loop run by, as the configuration states it.
@@ -461,6 +463,7 @@ fn load_world(
     let (pack, hostable) = load_maps(config, log, &mut world)?;
     let files = read_content_files(config)?;
     load_commands(&files, log, &mut world)?;
+    world.load_guilds(&files.guilds, log)?;
     start_wire_capture(config, log)?;
     load_world_settings(config, log, &mut world)?;
     load_graphs(config, log, &hostable, &pack, &mut world)?;
@@ -497,6 +500,9 @@ fn load_maps(
     // feature in the pack (`docs/decisions/0020-mechanic-rules-are-the-flavors.md`). AzerothCore loads
     // its base stats in the same pass (`ObjectMgr::LoadPlayerInfo`, `LoadCreatureClassLevelStats`).
     world.load_body_rules(&world_pack, log)?;
+    let pack_file = |name: &str| std::path::Path::new(&world_pack).join(name);
+    world.load_party_sizes(pack_file("party_sizes.json"), log)?;
+    world.load_experience(pack_file(game::characters::experience::EXPERIENCE_FILE), log)?;
     // Every skill of the pack: what an effect on a body is, and later what a cast does. AzerothCore loads
     // its spells in the same pass (`SpellMgr::LoadSpellInfoStore`).
     world.load_skills(&world_pack, log)?;
@@ -559,11 +565,13 @@ fn read_content_files(config: &Config) -> Result<ContentFiles, String> {
     // not a setting - the file is where the surface lives, and `CommandsFile` says where that file is
     // (`docs/decisions/0011-the-command-surface-is-content.md`).
     let commands = read_flavor_path(config, "CommandsFile", "Server/commands.json")?;
+    let guilds = read_flavor_path(config, "GuildsFile", "Server/guilds.json")?;
     Ok(ContentFiles {
         inventory,
         equipment,
         worn_slots,
         commands,
+        guilds,
     })
 }
 
@@ -1229,6 +1237,7 @@ mod tests {
             file_id,
             name: "a vale".to_string(),
             instance_value: None,
+            name_id: None,
         }
     }
 

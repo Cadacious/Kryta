@@ -72,6 +72,7 @@ mod tests {
             file_id: 0,
             name: format!("map {id}"),
             instance_value: value,
+            name_id: None,
         }
     }
 

@@ -20,6 +20,11 @@ pub struct WorldConfig {
     /// The common party cap (R15). Some game modes allow 12 and some instances 25; no map record in this
     /// tree states a cap of its own, so this is the number that applies.
     pub party_size_cap: u32,
+    /// Seconds between a member's `/resign` and its death (ASURA `travel.json`, `resign_secs`).
+    pub resign_secs: u32,
+    /// Seconds a leader's travel from the world map counts down before its party goes (ASURA
+    /// `travel.json`, `countdown_secs`).
+    pub countdown_secs: u32,
     /// How far around a spawn point a character is placed on entry (R13), in the game's own units.
     pub spawn_scatter: f32,
     /// Whether an instance keeps a clock at all (R33). The game ticks one; an operator may choose not to.
@@ -102,6 +107,8 @@ impl Default for WorldConfig {
         Self {
             district_allotment: 100,
             party_size_cap: 8,
+            resign_secs: 5,
+            countdown_secs: 10,
             spawn_scatter: 250.0,
             instance_tick: true,
             ping_value: 20,
@@ -191,6 +198,8 @@ impl WorldConfig {
 
         settings.district_allotment = small(config, "DistrictAllotment", settings.district_allotment)?;
         settings.party_size_cap = small(config, "PartySizeCap", settings.party_size_cap)?;
+        settings.resign_secs = small(config, "ResignSecs", settings.resign_secs)?;
+        settings.countdown_secs = small(config, "CountdownSecs", settings.countdown_secs)?;
         settings.explorable_disconnect_hold =
             small(config, "ExplorableDisconnectHold", settings.explorable_disconnect_hold)?;
 
@@ -240,6 +249,10 @@ impl WorldConfig {
             settings.simulation_tick_ms,
             settings.sweep_interval_ms,
             if settings.mission_button { "shown" } else { "hidden" },
+        ));
+        notes.push(format!(
+            "World: a member who resigns dies after {} s, and a party's travel from the world map counts down {} s.",
+            settings.resign_secs, settings.countdown_secs,
         ));
         notes.push(format!(
             "World: a travel is redirected to {} (World.PublicAddress).",
@@ -310,8 +323,8 @@ mod tests {
         assert_eq!(settings, WorldConfig::default());
         assert_eq!(
             notes.len(),
-            4,
-            "the read is reported: the rules, the redirect address, the travel's flag, then the agent"
+            5,
+            "the read is reported: the rules, the two party timers, the redirect address, the travel's flag, then the agent"
         );
     }
 
