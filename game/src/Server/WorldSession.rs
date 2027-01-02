@@ -1544,8 +1544,10 @@ impl WorldSession {
         // seq 71 and 953, 1274 and 2267). Drawn after it, the record said 1 on every load while every
         // later message named the drawn id (`kryta-map-change.jsonl` seq 974 and 1696).
         self.draw_ids(state, map.id, district);
-        // 1 for every load: the reference hardcodes it (`ASURA/crates/asura-world/src/map.rs:34-42`).
-        let is_explorable = 1;
+        // The map's own kind, as retail sends it: 0 for an outpost
+        // (`recordings/client/feature/travel/login-to-portal-20261031-003720.jsonl` seq 6, map 148),
+        // 1 for an explorable (`recordings/client/feature/vitals/retail-map-change.jsonl` seq 71, map 146).
+        let is_explorable = u8::from(self::is_explorable(map));
         let mut frames = vec![
             instance_packets::instance_load_head(),
             instance_packets::instance_player_data_start(),
@@ -3302,9 +3304,9 @@ Logger.root = 6,Console
             instance_packets::instance_load_head(),
             instance_packets::instance_player_data_start(),
             instance_packets::instance_load_player_name("Player"),
-            // The explorable byte is 1 for every load: the reference hardcodes it
-            // (`ASURA/crates/asura-world/src/map.rs:34-42`).
-            instance_packets::instance_load_info(1, 148, 1, 1, 0, 0),
+            // The explorable byte is 0: map 148 is an outpost
+            // (`recordings/client/feature/travel/login-to-portal-20261031-003720.jsonl` seq 6).
+            instance_packets::instance_load_info(1, 148, 0, 1, 0, 0),
         ];
         expected.extend(grid);
         // And the instance table: one batch, because this world's one map with a value states it.
@@ -3887,7 +3889,7 @@ Logger.root = 6,Console
             instance_packets::instance_load_head(),
             instance_packets::instance_player_data_start(),
             instance_packets::instance_load_player_name("Travelled One"),
-            instance_packets::instance_load_info(1, 148, 1, 3, 2, 0),
+            instance_packets::instance_load_info(1, 148, 0, 3, 2, 0),
         ];
         expected.extend(grid);
         expected.extend(table.frames());

@@ -272,11 +272,11 @@ impl WorldSession {
                 self.world.realm(),
                 0, // region: the reference sends its district's region, and this world has no regions
                 player_token,
-                is_explorable,
-                destination.id,
+                is_explorable as u8,
+                destination.id as u16,
             )
             .1,
-            misc_packets::map_update_current_redirect(destination.id).1,
+            misc_packets::map_update_current(destination.id as u16, 0),
             party_packets::player_update_party_size(player, 1),
             party_packets::player_update_party(player, 0),
             character_packets::player_destroy(player).1,

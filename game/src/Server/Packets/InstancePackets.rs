@@ -97,6 +97,11 @@ pub const MAP_INIT_START: u16 = 0x008B;
 /// this server holds them (`recordings/client/feature/vitals/kryta-map-change.jsonl`), and no recording of
 /// the live game does. Eden shows them as a trade window, and reads the array by its count
 /// (`crates/eden-network/src/game/table.rs:360`).
+///
+/// The wire count is a `u16`, as for every counted array: a server that sent the client's own struct, with
+/// a `u32` count, got `007` at map load, measured 2026-10-30
+/// (`ASURA/crates/asura-protocol/src/game/mod.rs:99-106`). Retail counts fewer than 64
+/// (`recordings/client/feature/isle/arrive-and-tour.jsonl` seq 955 counts 21).
 pub const CARTOGRAPHY_DATA: u16 = 0x008A;
 
 /// The most dwords one [`CARTOGRAPHY_DATA`] message carries: the packet table's own `Array32` length
@@ -162,11 +167,9 @@ pub fn instance_load_player_name(name: &str) -> Vec<u8> {
 /// (`recordings/client/feature/vitals/retail-map-change.jsonl` seq 71, 953, 938; 1274, 2267, 2252).
 /// The parameter keeps the reference's name, `agent`.
 ///
-/// The explorable byte is **1 for every load**, which is what the reference sends: it hardcodes 1 with
-/// the comment `// what to put here?` (`ASURA/crates/asura-protocol/src/game/mod.rs:530-534`,
-/// `instance_load_info`; its only caller passes 1, `ASURA/crates/asura-world/src/map.rs:34-42`). It is
-/// a parameter here for the same reason it is one there, and the one caller outside tests
-/// (`WorldSession::converse`) passes 1.
+/// The explorable byte is the map's own kind, 1 for an explorable and 0 for an outpost, which is
+/// what the retail recordings carry (`WorldSession::converse` cites them). A mission shares its
+/// outpost's map number and records 1; this world hosts no mission instances.
 pub fn instance_load_info(
     agent: u32,
     map_id: u16,
@@ -413,7 +416,7 @@ mod tests {
         assert_eq!(u16::from_le_bytes([frame[2], frame[3]]), 64);
         let odd = cartography_data(&[1, 2, 3]);
         assert_eq!(u16::from_le_bytes([odd[2], odd[3]]), 1, "three bytes, one dword");
-        assert_eq!(&odd[4..8], &[1, 2, 3, 0], "padded inside the dword");
+        assert_eq!(&odd[4..], &[1, 2, 3, 0], "padded inside the dword");
     }
 
     /// The batch is the count and the pairs: map 148's own value is the one a live load carried

@@ -96,44 +96,37 @@ pub fn hard_mode_unlocked(unlocked: u8) -> Vec<u8> {
 
 /// `GAME_SMSG_TRANSFER_GAME_SERVER_INFO` (`0x01A6`): where the client should reconnect, and with what.
 ///
-/// `ASURA/crates/asura-protocol/src/game/mod.rs:839`, `transfer_game_server_info`, a faithful port of
-/// GWPS's own struct (`GameMsg.h:659`): the host as a Winsock `sockaddr_in` - family `2` little
-/// endian, the port **big** endian, four address bytes and sixteen zero - then the world's id, a region,
-/// the player token, whether the destination is an explorable, and the map id last. Fifty-two bytes
-/// before the header. The working implementation's notes on the two shapes that failed: the captured
-/// order in a 46-byte frame made the client read the map id out of the token slot (`007`), and a
-/// 52-byte frame with a four-byte header made it read `00 00` as the address family (`005`).
+/// The host is a Winsock `sockaddr_in` - family `2` little endian, the port **big** endian, four address
+/// bytes and sixteen zero - then the world's id, a region (one byte), the map (two), whether it is
+/// explorable (one), the player token (four) and a zero byte: 39 bytes with the header.
+///
+/// The six fields are retail's (`recordings/client/feature/character_creation/maps-tour.jsonl` seq 1,
+/// `character_creation-live-necro_factions.jsonl` seq 900: the client's struct holds one dword for each),
+/// and the widths are Eden's `Redirect` row, which an independent client reads. The five dwords of
+/// `ASURA/crates/asura-protocol/src/game/mod.rs:839` (GWPS `GameMsg.h:659`) were 46 bytes: a client read
+/// the map as 0, found the token where it expects it, and took the 7 bytes left over as another message
+/// (an empty trade window).
 pub fn transfer_game_server_info(
     host: [u8; 4],
     port: u16,
     map_token: u32,
-    region: u32,
+    region: u8,
     player_token: u32,
-    is_explorable: u32,
-    map_id: u32,
+    is_explorable: u8,
+    map_id: u16,
 ) -> (u16, Vec<u8>) {
-    let mut body = Vec::with_capacity(44);
+    let mut body = Vec::with_capacity(37);
     body.extend_from_slice(&2u16.to_le_bytes()); // AF_INET, little endian
     body.extend_from_slice(&port.to_be_bytes());
     body.extend_from_slice(&host);
     body.extend_from_slice(&[0u8; 16]); // the rest of the sockaddr_in
     body.extend_from_slice(&map_token.to_le_bytes());
-    body.extend_from_slice(&region.to_le_bytes());
+    body.push(region);
+    body.extend_from_slice(&map_id.to_le_bytes());
+    body.push(is_explorable);
     body.extend_from_slice(&player_token.to_le_bytes());
-    body.extend_from_slice(&is_explorable.to_le_bytes());
-    body.extend_from_slice(&map_id.to_le_bytes());
+    body.push(0);
     (TRANSFER_GAME_SERVER_INFO, frame(TRANSFER_GAME_SERVER_INFO, &body))
-}
-
-/// `GAME_SMSG_MAP_UPDATE_CURRENT` in the form that **follows a redirect**: twelve bytes, where the login
-/// batch's copy is five (`ASURA/crates/asura-protocol/src/game/mod.rs:808`,
-/// `map_update_current_redirect`).
-pub fn map_update_current_redirect(map_id: u32) -> (u16, Vec<u8>) {
-    let mut body = Vec::with_capacity(10);
-    body.extend_from_slice(&0u16.to_le_bytes()); // the upper half of the four-byte game header
-    body.extend_from_slice(&map_id.to_le_bytes());
-    body.extend_from_slice(&0u32.to_le_bytes());
-    (MAP_UPDATE_CURRENT, frame(MAP_UPDATE_CURRENT, &body))
 }
 
 /// `0x0099`: the map the character is now in, and one byte (0 in every capture).
@@ -331,5 +324,23 @@ mod tests {
         );
         assert_eq!(hard_mode_unlocked(1), vec![0x70, 0x00, 0x01]);
         assert_eq!(map_update_current(146, 0), vec![0x99, 0x00, 0x92, 0x00, 0x00]);
+    }
+
+    /// Retail's six fields at Eden's widths: 39 bytes, and the map is a word before the token.
+    #[test]
+    fn the_redirect_is_thirty_nine_bytes_in_retails_field_order() {
+        let (header, bytes) =
+            transfer_game_server_info([127, 0, 0, 1], 6112, 0x1122_3344, 5, 0xAABB_CCDD, 1, 146);
+        assert_eq!(header, TRANSFER_GAME_SERVER_INFO);
+        assert_eq!(bytes.len(), 39);
+        assert_eq!(bytes[..10], [0xA6, 0x01, 2, 0, 0x17, 0xE0, 127, 0, 0, 1]);
+        assert_eq!(bytes[10..26], [0; 16]);
+        assert_eq!(bytes[26..], [0x44, 0x33, 0x22, 0x11, 5, 146, 0, 1, 0xDD, 0xCC, 0xBB, 0xAA, 0]);
+    }
+
+    /// The same five bytes after a redirect as at login; twelve left a stray message behind.
+    #[test]
+    fn the_current_map_is_five_bytes() {
+        assert_eq!(map_update_current(146, 0), [0x99, 0x00, 146, 0, 0]);
     }
 }
