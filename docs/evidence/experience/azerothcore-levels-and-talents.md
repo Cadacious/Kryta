@@ -1,7 +1,7 @@
 # Levels, per-level stats and talents in AzerothCore
 
 A survey of how AzerothCore implements a character's level, the stats a level gives, and talents, read
-from `C:\Users\Apo\Documents\GitHub\WowWarband` (mod-playerbots/azerothcore-wotlk at `30a36ec4d`). Paths
+from `../WowWarband` (mod-playerbots/azerothcore-wotlk at `30a36ec4d`). Paths
 are relative to that tree's `src/server/` unless they start with `data/`. Facts only; every claim cites
 `path:line`.
 

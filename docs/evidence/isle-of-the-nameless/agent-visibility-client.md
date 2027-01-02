@@ -4,8 +4,8 @@ Research of 2026-12-03, read-only. Question: why walking near an isle NPC crashe
 `Assertion: index < m_count  P:\Code\Base\rtl\Array.h(587)`, and what the client itself does about
 the distance at which agents exist and are drawn.
 
-Sources read: Py4GW_Reforged (`C:\Users\Apo\Py4GW_Reforged`, its `Py4GWCoreLib` and
-`docs\game-client\research\`), Py4GW_Reforged_Native (`C:\Users\Apo\Py4GW_Reforged_Native`,
+Sources read: Py4GW_Reforged (`%USERPROFILE%\Py4GW_Reforged`, its `Py4GWCoreLib` and
+`docs\game-client\research\`), Py4GW_Reforged_Native (`%USERPROFILE%\Py4GW_Reforged_Native`,
 `include/GW`, `src/GW`, `offsets/`), Headquarter (`research/Headquarter`), this tree's
 `docs/port/22-client-platform.md`, `docs/port/33-isle-of-the-nameless.md`,
 `game/src/Districts/Sight.rs`, and the client executable itself.

@@ -11,8 +11,7 @@
 //! - the kind of cast a skill is, from its type - Rurik `toolkit/authsrv/authsrv.py:4562`,
 //!   `:4645` (`ATTACK_TYPE_CODE`, `INSTANT_TYPE_CODES`).
 //!
-//! What is not here, and is not designed: health and energy, the skill bar, casting, combat,
-//! interrupts, and anything a client is sent.
+//! Nothing of a running fight is here: a body uses a skill in `Using.rs`.
 
 use crate::data_stores::skill_table::SkillRecord;
 

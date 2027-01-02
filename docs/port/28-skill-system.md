@@ -84,9 +84,9 @@ did not reach; the largest gaps are repeated in "What was not read", below.
 
 | source | where | build | what it is for this subject | report |
 |---|---|---|---|---|
-| HeroAI | `C:\Users\Apo\Py4GW_Reforged\Py4GWCoreLib\HeroAI`, checkout `007b71d6` | a current client | layer 3: 1,362 records and the code that reads them | read directly; this page |
-| Py4GW's native project | `C:\Users\Apo\Py4GW_Reforged_Native`, checkout `82e4746`: `include/GW/context/skill.h`, `include/GW/common/stoc.h`, `src/listeners/agent_events_listener.cpp` | a current client | layer 1: the 164-byte record with every field named; the names of the general notice's kinds; the effect and bar structures | read directly; this page |
-| Py4GW's client research | `C:\Users\Apo\Py4GW_Reforged\docs\game-client\research\gw-combat-ai-reverse-engineering.md`, 1,441 lines | a current client | how the client builds a cast or attack animation from its own record once it is told the skill id | 435 of 1,441 lines read |
+| HeroAI | `%USERPROFILE%\Py4GW_Reforged\Py4GWCoreLib\HeroAI`, checkout `007b71d6` | a current client | layer 3: 1,362 records and the code that reads them | read directly; this page |
+| Py4GW's native project | `%USERPROFILE%\Py4GW_Reforged_Native`, checkout `82e4746`: `include/GW/context/skill.h`, `include/GW/common/stoc.h`, `src/listeners/agent_events_listener.cpp` | a current client | layer 1: the 164-byte record with every field named; the names of the general notice's kinds; the effect and bar structures | read directly; this page |
+| Py4GW's client research | `%USERPROFILE%\Py4GW_Reforged\docs\game-client\research\gw-combat-ai-reverse-engineering.md`, 1,441 lines | a current client | how the client builds a cast or attack animation from its own record once it is told the skill id | 435 of 1,441 lines read |
 | Rurik | `research/Rurik` | 38797, table from 38888 | layers 1 and 2: the record decoded; a data table saying what each amount means; a working cast, with counts from recordings | `rurik.md`, `rurik-2.md` |
 | the client research | not named here | 38833 to 38974 | layer 1 from the client's side: which columns the client itself reads, the tables beside the skill table, and what the client does with each field of each message | one report, not named here |
 | Preforged | `research/preforged-source`, `research/preforged` | 37130 for the server; a current client for its table dump and recordings | the widest set of working skills, as code; a full dump of a current client's table | `preforged.md` |
@@ -286,7 +286,7 @@ is this tree's row; the meaning is the source's.
 | what | message | fields |
 |---|---|---|
 | use a skill | `0x8046` | skill, copy, target, call |
-| use an attack skill | `0x8027`, unnamed in the table | Rurik and the client research read it as skill, copy, target, call; the table's row puts an agent first |
+| use an attack skill | `0x8027`, unnamed in the table | skill, copy, target, call (`recordings/client/feature/isle/master-of-damage.jsonl` seq 45, 85, 108), as Rurik and the client research read it |
 | attack | `0x8026` | target, call |
 | cancel | `0x8028`, which the table names `GAME_CMSG_CANCEL_MOVEMENT` and this tree handles for movement | none |
 | drop a maintained enchantment | `0x8029` | the enchantment's handle |
@@ -395,7 +395,7 @@ recordings. Whether the two sets of recordings are separate was not established.
 | 4 | the two agents of `0x00A0` and `0x00A3` | Headquarter, GWLP:R, entice's interface: target, then caster. Rurik: for kinds 60, 50 and 4 the first agent is the one that acts, and for kinds 16, 17, 20, 38 and 55 it is the one that receives. Py4GW's listener notes the same swap | Rurik |
 | 5 | who is told | the client research, recorded: the bar's owner gets the bar and effect messages, others the general notice and the state word. Preforged and aeratemark's fork send to everyone in the copy | the client research |
 | 6 | `0x00A7` | Rurik sends it as a projectile's arrival (shooter, handle, damage type) and the client research reads it so. This tree's own evidence for the row describes a walking-time message | not settled |
-| 7 | the fields of `0x8027` | the table's row puts an agent first; Rurik and the client research read it as skill, copy, target, call. Rurik: "the discriminator is inferred, not proven" | the recording |
+| 7 | the fields of `0x8027` | **settled:** skill, copy, target, call (`master-of-damage.jsonl` seq 45, 85, 108) | none |
 | 8 | the aftercast of ranged attacks | 17 bow and spear attacks carry 0.6, 1.0 or 1.5 at +0x40 where the wiki says none. Rurik: what the field holds there is "not found" | not settled |
 
 ### What no source has recorded

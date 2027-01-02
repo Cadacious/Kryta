@@ -1,6 +1,6 @@
 # Brief: an inventory of Guild Wars game mechanics (read fully first)
 
-Context. Kryta (C:\Users\Apo\Documents\GitHub\Kryta) is a Rust private server for the Guild Wars 1
+Context. Kryta (this repository) is a Rust private server for the Guild Wars 1
 client. Before any game mechanic is built, its owner wants ONE shared model that every mechanic
 plugs into, because mechanics act on each other and a server may add its own. To design that model
 we first need an inventory: every mechanic the game has, what it reads, what it changes, and what
@@ -25,7 +25,7 @@ after "Jump to navigationJump to search" and ends before the "Navigation menu" b
 scripts above it and the menus below it.
 
 The list of every page title is already saved, one path a line, at
-`C:\Users\Apo\AppData\Local\Temp\claude\7c8997748a4f3abd\fef00cd6-5a01-4aea-aeea-bb6a5275328a\scratchpad\scraped_wiki_paths.txt`
+`<scratchpad>\scraped_wiki_paths.txt`
 (27,677 lines). Search it (Grep tool) to find a page's exact file name, or to find related pages you
 were not given. If a page you were asked for does not exist, say so and look for the page it goes by.
 

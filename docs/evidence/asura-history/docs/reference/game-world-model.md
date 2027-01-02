@@ -243,7 +243,7 @@ not certified wire captures or permission to implement a behavior; AGENTS.md gov
 | E26 | **Player trade as data:** a trade context with both offers, item offers, and initiated/offered/accepted states; the client knows the trade's shape, not the rules about what may be offered | `Py4GW_Stealth/py4gw/context/trade_context.py:100-234` |
 
 Rows E27-E84 were added on 2026-11-02, read from Eden's reverse-engineering documents at
-`C:\Users\Apo\Documents\GitHub\Eden`; each witness is the line cited. They answer at the wire
+`../Eden`; each witness is the line cited. They answer at the wire
 level the questions the rule rows R1-R56 left open.
 
 ### Travel, districts, instances, and the connections (2026-11-02)

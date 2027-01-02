@@ -5,7 +5,7 @@ talking to it**. It is public on purpose: the recordings are the research materi
 check how the game actually behaves, without needing a server, the client, or another project's
 checkout.
 
-Most of it was copied from ASURA's `recordings/` folder (`C:\Users\Apo\Documents\GitHub\ASURA\recordings\`):
+Most of it was copied from ASURA's `recordings/` folder (`../ASURA/recordings/`):
 every file there is here. The five files under `client/raw/` that ASURA does not hold were made in this
 tree with `tools/client/sniff-capture.py`. No capture made by Kryta's own `worldserver` is committed.
 
@@ -105,7 +105,7 @@ a file without a line is read from its own header and its folder:
 - `asura/` - made by ASURA's world server recording its own socket (`asura-world --capture`), and
   copied from ASURA. Kryta's `worldserver` writes the same layer when its `CaptureFile` setting names
   a file (`game/src/Server/Capture.rs`, header `"tool":"worldserver"`); none of those is committed.
-- `gwps/` - made by the GWPS server (`C:\Users\Apo\Documents\GitHub\PreSearing`), copied from ASURA.
+- `gwps/` - made by the GWPS server (`../PreSearing`), copied from ASURA.
   Historical: GWPS is not the specification; these files are kept as the record of what it did, not
   as expected answers.
 - `client/` - made by looking at the client itself (the sniff tool, `Gw.exe` both directions):

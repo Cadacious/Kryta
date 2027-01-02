@@ -2,7 +2,7 @@
 
 - **Status:** Accepted (owner's direction, 2026-10-30)
 - **Date:** 2026-10-30
-- Checkout: `C:\Users\Apo\Documents\GitHub\Rurik` (sibling of this repository, never inside it),
+- Checkout: `../Rurik` (sibling of this repository, never inside it),
   `https://github.com/GameJawnsInc/Rurik`, MIT with a wiki-content carve-out.
 
 ## Context

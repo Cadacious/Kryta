@@ -96,6 +96,7 @@ impl WorldSession {
             ),
         }
         if characters.equipped_item_ids(&uuid, &bags).unwrap_or(before) != before {
+            self.wear_again(state, &uuid);
             frames.push(equipment_frame(
                 state.agent_id(),
                 &uuid,
@@ -280,6 +281,7 @@ impl WorldSession {
         }
 
         if characters.equipped_item_ids(&uuid, &bags).unwrap_or(before) != before {
+            self.wear_again(state, &uuid);
             frames.push(equipment_frame(
                 state.agent_id(),
                 &uuid,

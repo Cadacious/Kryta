@@ -1,0 +1,76 @@
+{
+  "note": "The combat rules this flavor runs every body by - players, heroes, henchmen and foes alike. A body that needs a different rule states its own on itself. Read once at start-up (game/src/Combat/Rules.rs).",
+  "information": {
+    "foe_teams": "Two bodies are foes when exactly one of them is of a team listed here. 'mon1' is the team of every body attacked in the retail recordings of the Isle of the Nameless (docs/evidence/isle-of-the-nameless/rurik.md, section 3).",
+    "ranges": "In the game's own units (Range.html, docs/evidence/mechanics-inventory/events.md): casting 1248, touch 144, half range half of casting.",
+    "swing": "When a swing lands after it begins: half the attack interval less 0.1 s (Rurik toolkit/authsrv/authsrv.py:20609, swing_windup). This tree's recordings agree: 1.33 s lands at 0.56 s, 0.89 s at 0.34 s.",
+    "weapons": "By item type. attack_seconds is the attack interval (1.3299999 is the float retail sends for 1.33), attribute the attribute the damage is read from. A weapon without one strikes by its holder's level. projectile: what a ranged weapon shoots, unless the item states its own; speed in units per second. Rurik content/world.toml:1252-1500, each OBSERVED on retail there; ranges from Range.html.",
+    "bow_classes": "A bow's own class word (609) where it changes the bow's range and arrow speed: 3 is the recurve bow (Rurik content/world.toml).",
+    "skill_projectiles": "How fast a skill's projectile flies, by the projectile the skill's record names. The four rows are measured (Rurik; recordings/client/feature/isle/master-of-hexes-death.jsonl). default_speed is this server's choice for the ones nobody has measured.",
+    "damage": "points = roll x 2^((strike level - armor) / 40). Strike level: 5 per attribute rank up to (level + 4) / 2 and 2 per rank above it; skills, wands and staves 3 per level of the body. A weapon whose requirement is not met does a third. Critical chance by rank. Rurik toolkit/authsrv/combatmath.py:628-670; docs/game-rules.md E180-E189. unstated_rank_uses_level: a foe that states no attribute rank strikes by its level, which is this server's choice.",
+    "armor": "A foe that states no armor has 3 per level, a Warrior 20 more against physical damage, a Ranger 30 more against elemental damage (Armor_rating.html; Rurik combatmath.py:60-246). A hit lands on one piece of a player's armor, by these chances in 8; a skill always meets the chest.",
+    "adrenaline": "25 points are one strike. A landed hit gives one; losing health gives one point per 1% of maximum health lost; all of it is lost 25 s after the last hit given or taken (practice-target.jsonl seq 141; master-of-hexes-death.jsonl)."
+  },
+  "foe_teams": [
+    "mon1"
+  ],
+  "ranges": { "casting": 1248, "touch": 144, "half": 624 },
+  "swing": { "part_of_interval": 0.5, "less_seconds": 0.1, "least_seconds": 0.05 },
+  "weapons": [
+    { "name": "axe", "item_type": 2, "attack_seconds": 1.3299999237060547, "range": 144, "critical_armor_reduction": 20, "attribute": 18 },
+    { "name": "sword", "item_type": 27, "attack_seconds": 1.3299999237060547, "range": 144, "critical_armor_reduction": 20, "attribute": 20 },
+    { "name": "daggers", "item_type": 32, "attack_seconds": 1.3299999237060547, "range": 144, "critical_armor_reduction": 20, "attribute": 29 },
+    { "name": "hammer", "item_type": 15, "attack_seconds": 1.75, "range": 144, "critical_armor_reduction": 20, "attribute": 19 },
+    { "name": "scythe", "item_type": 35, "attack_seconds": 1.5, "range": 144, "critical_armor_reduction": 5, "attribute": 41 },
+    { "name": "spear", "item_type": 36, "attack_seconds": 1.5, "range": 1004, "critical_armor_reduction": 20, "attribute": 37, "projectile": 143, "projectile_speed": 1600, "arrow": 1 },
+    { "name": "bow", "item_type": 5, "attack_seconds": 2.475, "range": 1498, "critical_armor_reduction": 20, "attribute": 25, "projectile": 143, "projectile_speed": 1600, "arrow": 1 },
+    { "name": "wand", "item_type": 22, "attack_seconds": 1.75, "range": 1248, "critical_armor_reduction": 20, "projectile": 0, "projectile_speed": 1600, "arrow": 0 },
+    { "name": "staff", "item_type": 26, "attack_seconds": 1.75, "range": 1248, "critical_armor_reduction": 20, "projectile": 0, "projectile_speed": 1600, "arrow": 0 },
+    { "name": "foe's ranged weapon", "item_type": 28, "attack_seconds": 1.75, "range": 1248, "critical_armor_reduction": 20, "projectile": 143, "projectile_speed": 1200, "arrow": 1 }
+  ],
+  "bow_classes": [
+    { "class": 3, "range": 1273, "projectile_speed": 2800 }
+  ],
+  "skill_projectiles": {
+    "default_speed": 1800,
+    "measured": [
+      { "projectile": 343, "speed": 1800 },
+      { "projectile": 403, "speed": 1800 },
+      { "projectile": 405, "speed": 1200 },
+      { "projectile": 854, "speed": 1200 }
+    ]
+  },
+  "damage": {
+    "armor_divisor": 40,
+    "per_rank": 5,
+    "per_rank_above_threshold": 2,
+    "threshold_level_offset": 4,
+    "threshold_level_divisor": 2,
+    "per_level": 3,
+    "unstated_rank_uses_level": 1,
+    "unmet_requirement_divisor": 3,
+    "critical_chance_by_rank": [
+      { "rank": 8, "chance": 0.0625 },
+      { "rank": 9, "chance": 0.1569 },
+      { "rank": 11, "chance": 0.186 },
+      { "rank": 12, "chance": 0.2368 },
+      { "rank": 13, "chance": 0.3429 }
+    ]
+  },
+  "armor": {
+    "foe_per_level": 3,
+    "foe_bonuses": [
+      { "profession": 1, "against": "physical", "bonus": 20 },
+      { "profession": 2, "against": "elemental", "bonus": 30 }
+    ],
+    "pieces": [
+      { "piece": "chest", "chance_in_8": 3, "item_type": 7 },
+      { "piece": "legs", "chance_in_8": 2, "item_type": 19 },
+      { "piece": "boots", "chance_in_8": 1, "item_type": 4 },
+      { "piece": "hands", "chance_in_8": 1, "item_type": 13 },
+      { "piece": "head", "chance_in_8": 1, "item_type": 16 }
+    ],
+    "shield_item_type": 24
+  },
+  "adrenaline": { "strike": 25, "per_percent_of_health_lost": 1, "lost_after_seconds": 25 }
+}

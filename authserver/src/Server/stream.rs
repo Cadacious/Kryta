@@ -140,11 +140,12 @@ mod tests {
 
     #[test]
     fn the_computer_info_is_walked_because_its_strings_are_counted() {
-        // The reference's own capture, as the protocol document prints it: "Apo" (3 units) and
-        // "DESKTOP-DURJ7N0" (15), then the 22-byte hash message behind them.
+        // The reference's own capture, as the protocol document prints it, with both names replaced
+        // by made-up ones of the same length: "Abc" (3 units) and
+        // "DESKTOP-ABCDEFG" (15), then the 22-byte hash message behind them.
         let mut stream = bytes(
-            "01 80 03 00 41 00 70 00 6F 00 0F 00 44 00 45 00 53 00 4B 00 54 00 4F 00 50 00 2D 00 \
-             44 00 55 00 52 00 4A 00 37 00 4E 00 30 00",
+            "01 80 03 00 41 00 62 00 63 00 0F 00 44 00 45 00 53 00 4B 00 54 00 4F 00 50 00 2D 00 \
+             41 00 42 00 43 00 44 00 45 00 46 00 47 00",
         );
         assert_eq!(stream.len(), 42);
         stream.extend_from_slice(&bytes(
@@ -193,12 +194,12 @@ mod tests {
             assert_eq!(take(&request[..cut]), Take::Incomplete, "cut at {cut}");
         }
 
-        // And a counted message is incomplete in the middle of its strings. "Apo", then "AB".
+        // And a counted message is incomplete in the middle of its strings. "Abc", then "AB".
         let mut info = vec![0x01, 0x80];
         info.extend_from_slice(&3u16.to_le_bytes());
-        info.extend_from_slice(&[0x41, 0x00, 0x70]);
+        info.extend_from_slice(&[0x41, 0x00, 0x62]);
         assert_eq!(take(&info), Take::Incomplete, "half a first string");
-        info.extend_from_slice(&[0x00, 0x6F, 0x00]);
+        info.extend_from_slice(&[0x00, 0x63, 0x00]);
         assert_eq!(take(&info), Take::Incomplete, "no second count yet");
         info.extend_from_slice(&2u16.to_le_bytes());
         assert_eq!(take(&info), Take::Incomplete, "no second string yet");

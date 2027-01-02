@@ -106,7 +106,7 @@ bytes from a file beside the game.
 - The spawn-point handler passes the file id to `FileConvertIdToPath`, which writes a two-unit name
   (`(id-1) % 0xFF00 + 0x100`, `(id-1) / 0xFF00 + 0x100`), and the map is loaded from that name
   (`research/Eden/docs/re/configuration.md:128-137`; `research/Rurik/studies/mapload/FINDINGS.md:17-47`;
-  `C:\Users\Apo\Py4GW_Reforged_Native\docs\RE\map_travel_research.md:205-217`).
+  `%USERPROFILE%\Py4GW_Reforged_Native\docs\RE\map_travel_research.md:205-217`).
 - `FileOpen(path, mode, err)` is a dispatcher: a two- or three-unit name with every unit above 0xFF
   is an archive entry (file id, stream) and goes to `FileOpenArchive(0, fileId, stream, mode, err)`;
   any other string is a real path opened with `CreateFileW`
@@ -125,14 +125,14 @@ bytes from a file beside the game.
   stock ids, so one custom file per map is enough
   (`research/Rurik/studies/customarea/FINDINGS.md:6546-6550`).
 - When the load fails, `PlayerLoadMap` finds the file's hard links, deletes it, and sends `0x8C`
-  (`C:\Users\Apo\Py4GW_Reforged_Native\docs\RE\map_travel_research.md:212-214`).
+  (`%USERPROFILE%\Py4GW_Reforged_Native\docs\RE\map_travel_research.md:212-214`).
 
 ### The functions, already found by pattern
 
 Py4GW Reforged Native resolves these with the offset format `Kryta.dll` already reads
-(`C:\Users\Apo\Py4GW_Reforged_Native\offsets\gw_dat_reader.json`,
+(`%USERPROFILE%\Py4GW_Reforged_Native\offsets\gw_dat_reader.json`,
 `include\GW\textures\gw_dat_reader.h:42-49`); Stealth carries the same and records them verified on
-builds 38888 and 39112 (`C:\Users\Apo\Py4GW_Stealth\docs\RESEARCH.md:3217-3254`):
+builds 38888 and 39112 (`%USERPROFILE%\Py4GW_Stealth\docs\RESEARCH.md:3217-3254`):
 
 | function | prototype, all `__cdecl` |
 |---|---|
@@ -180,7 +180,7 @@ carry the file; the game protocol does not change.
 ### Risks
 
 - A record left open is reported at exit: `file '...Gw.dat' still open`, `NtFile.cpp(321)`
-  (`C:\Users\Apo\Py4GW_Stealth\docs\RESEARCH.md:3217-3250`).
+  (`%USERPROFILE%\Py4GW_Stealth\docs\RESEARCH.md:3217-3250`).
 - A failed load deletes the file it tried. With a custom id that must reach neither the archive nor
   the loose file.
 - A custom map that names a model the archive lacks asserts (`PrCollision.cpp:354`,
@@ -330,7 +330,7 @@ modification time did not change.
 
 ### Phase 1 - the functions, and the loader
 
-1. Port Reforged's five file resolvers (`C:\Users\Apo\Py4GW_Reforged_Native\offsets\gw_dat_reader.json`:
+1. Port Reforged's five file resolvers (`%USERPROFILE%\Py4GW_Reforged_Native\offsets\gw_dat_reader.json`:
    `open_file_by_file_id_func`, `file_hash_to_rec_obj_func`, `read_file_buffer_func`,
    `free_file_buffer_func`, `close_rec_obj_func`) into `config/flavors/Vanilla/Client/offsets/files.json`, and list
    the file in `config/flavors/Vanilla/Client/README.md` and `docs/port/04-configuration.md`.
@@ -698,7 +698,7 @@ The owner's answers it is built on:
 | D3 | The link carries a map list: for each custom map of the pack, its file id, size, checksum and how to get it (`tools/client-link`, `authserver/src/Server/client_link.rs`) | the link's tests; the DLL's log lists what the server announced | built 2026-11-27: `Message::Maps` (link protocol 2), sent after the titles and listing each finished file of the pack with its size and SHA-256; `ClientLink::host_maps`. Tests: `a_hosted_map_is_listed_and_sent_in_parts`, `a_file_that_is_not_a_map_is_not_hosted`. Not yet seen in a client's log |
 | D4 | The link carries a file in parts, because a frame is at most 1 MiB; and a file may instead be named by a path the server gives | a file larger than one frame arrives whole and its checksum matches | the link half built 2026-11-27: `Message::MapWanted` and `Message::MapPart`, parts of 256 KiB as hexadecimal text; the test sends a file of three parts and compares its bytes. A file named by a path the server gives is not built |
 | D5 | The DLL's cache: one folder for the machine, a file stored under its checksum, written to a temporary name and renamed so two clients that fetch the same file do not spoil it; a background task fetches what the list names and the cache lacks | two DLL instances, one cache, one copy; a changed checksum is fetched again | built 2026-11-27: `tools/client-dll/src/map_cache.rs`, the cache at `%LOCALAPPDATA%\Kryta\maps\<sha256>.ffna`; the link's own thread fetches. Its tests cover a second store of one file, a file whose bytes no longer give its checksum, and a changed checksum. Not yet run with two clients |
-| D6 | The DLL serves a map from the cache; a map entered before its file has arrived waits for it. Only finished files are served, so no client compiles | the owner's client run: a custom map loads with nothing placed by hand; the archive check in Rust passes after | done 2026-11-27, by the owner's run. For it map 148's folder held `0005F100.ffna`, the finished stream of the game's own file `0x1B97D` as D1's test saved it, and its `map_file_id` was 389376; nothing was placed on the client's side. The owner entered map 148 and saw it as it always is. `Auth.log`: "1 map file(s) hosted", "pid 23336: listed 1 map file(s)", "sent map file 0x5f100, 2925267 byte(s)". `Kryta.23336.log`: "the server lists 1 file(s), 1 of them to fetch", "file 0x5f100 fetched, 2925267 byte(s), into C:\Users\Apo\AppData\Local\Kryta\maps\5d79...7256.ffna", and twenty seconds later "file 0x5f100 was opened from" that file. `Server.log`: "Map 148: walk graph read from its map file". After the client closed, the archive check in Rust: 147,555 file ids, no `0x5F100`. Map 148 was put back. Not shown by this run: a second client using the same cache, a changed map being fetched again (both are in the Rust tests only), and whether the owner walked by click |
+| D6 | The DLL serves a map from the cache; a map entered before its file has arrived waits for it. Only finished files are served, so no client compiles | the owner's client run: a custom map loads with nothing placed by hand; the archive check in Rust passes after | done 2026-11-27, by the owner's run. For it map 148's folder held `0005F100.ffna`, the finished stream of the game's own file `0x1B97D` as D1's test saved it, and its `map_file_id` was 389376; nothing was placed on the client's side. The owner entered map 148 and saw it as it always is. `Auth.log`: "1 map file(s) hosted", "pid 23336: listed 1 map file(s)", "sent map file 0x5f100, 2925267 byte(s)". `Kryta.23336.log`: "the server lists 1 file(s), 1 of them to fetch", "file 0x5f100 fetched, 2925267 byte(s), into %USERPROFILE%\AppData\Local\Kryta\maps\5d79...7256.ffna", and twenty seconds later "file 0x5f100 was opened from" that file. `Server.log`: "Map 148: walk graph read from its map file". After the client closed, the archive check in Rust: 147,555 file ids, no `0x5F100`. Map 148 was put back. Not shown by this run: a second client using the same cache, a changed map being fetched again (both are in the Rust tests only), and whether the owner walked by click |
 | D8 | A map is fetched on the load that needs it and the load is held until it is whole; every other listed map is fetched in the background, one after another | the DLL's tests and the link's test; the owner's client run: a map entered with an empty cache loads after a wait, and the log shows the rest arriving | built 2026-11-27, replacing D5's fetch of the whole list at connect. `Served::answer` looks a listed file up in the cache when a load opens it, asks the server from the load's own thread (`file_hooks::ask`) when the cache lacks it, and returns when the file is stored; the wait ends when no part has arrived for 120 seconds or the link drops. `Served::fetch_all`, on a thread started for each list, does the same for every listed file in turn. A load that comes while a background file is arriving waits for that file's remaining parts first, because the server answers requests in order. Tests: `a_load_asks_for_its_file_and_waits_until_it_is_whole`, `the_other_listed_maps_are_fetched_in_the_background`, `a_load_fetches_a_hosted_map_into_the_cache_and_a_second_client_does_not`. The owner's run, 2026-11-27, with an empty cache and the pack of D6's run: `Kryta.14748.log` has "the server lists 1 file(s)", one second later "file 0x5f100 fetched, 2925267 byte(s), into" the cache and "1 of the 1 listed file(s) are in the cache", and thirteen seconds later "file 0x5f100 was opened from" that file; the owner saw the map as it always is. That run shows the background copy; the map was whole before the load, so no load was held in a client yet. Map 148 was put back. To try a held load on a machine where a map arrives in a second, the server can be told to send slowly: `ClientLink.MapPartPauseMs` in `authserver.json` waits that long before each part (test `a_map_sent_slowly_takes_the_pauses_and_arrives_whole`). The owner's second run, 2026-11-27, with the pause at 5000 and an empty cache: `Auth.log` has "map files are sent slowly, 5000 ms before each part"; `Kryta.28936.log` has the list at second 178, "file 0x5f100 fetched" at second 238, and "file 0x5f100 was opened from" the cached file in that same second, so the load was waiting when the file became whole and went on at once; the owner saw the map load and the client stayed connected. The log does not say when the load began to wait, so the length of the hold is not measured. The pause and map 148 were put back. Not known beyond that run: whether the client's connection to the world server survives a long hold, since the hold is inside the client's file open |
 | D7 | The folder `Kryta\maps\` beside the client and the code that scans it are removed | the DLL's tests | done 2026-11-27: `map_files.rs` is deleted and the DLL reads no folder beside the client. The two test files of the earlier runs are still in `F:\GW\GW1\Kryta\maps\`, read by nothing |
 

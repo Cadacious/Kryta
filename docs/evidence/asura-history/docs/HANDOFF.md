@@ -47,7 +47,7 @@ milestones are in `docs/history.md`. The run instructions are `docs/19-running.m
 - **Northlands load crash (2026-11-06), file id repaired, awaiting client confirmation.**
   `logs/world-8001.log:417262-417268` records the 146 -> 147 crossing, redirect, and entry at
   `(-11574, -16170)`, then disconnection. The owner's
-  `C:/Users/Apo/Documents/Guild Wars/ArenaNet.log` at 2026-11-06 01:41:29 records
+  `%USERPROFILE%/Documents/Guild Wars/ArenaNet.log` at 2026-11-06 01:41:29 records
   `Assertion: found`, `Map.cpp(1762)`, after map file `0x8005ea96` failed to load and a default map
   was created. Decimal file id 2147871382 is already in HEAD's map 147 `basic.json` and
   `tools/map-config.sql`. The owner's live capture
@@ -253,7 +253,7 @@ milestones are in `docs/history.md`. The run instructions are `docs/19-running.m
 | what | state | evidence |
 |---|---|---|
 | **Rust** | installed, 1.99.1 | `cargo test --workspace` -> **175 tests, 0 failures**; `cargo clippy --workspace --all-targets` -> clean; `cargo fmt --all -- --check` -> clean |
-| cargo on PATH | **not** on PATH in a fresh shell | use `C:\Users\Apo\.cargo\bin\cargo.exe`, or add that directory to PATH permanently |
+| cargo on PATH | **not** on PATH in a fresh shell | use `%USERPROFILE%\.cargo\bin\cargo.exe`, or add that directory to PATH permanently |
 | **PostgreSQL** | installed, 16.15, service **Running**, and **provisioned** | role `asura`, database `asura`, **9 migrations applied / 11 tables** (`account`, `bag`, `characters`, `item`, `lease`, `map_config`, `schema_version`, `session`, `transfer`, `world`, `world_pool`); credentials in `.env` (gitignored) |
 | psql | `C:\Program Files\PostgreSQL\16\bin\psql.exe` | not on PATH |
 | client rig (Reforged + stealth hooks) | present from the PreSearing work | `asura-supervisor start`, then the client; the trace is the verdict. The client is patched by `client-patcher/patch-gw.py` with `client-patcher/keys.txt` (the server's own DH constants) |

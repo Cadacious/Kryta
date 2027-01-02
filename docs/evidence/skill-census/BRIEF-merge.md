@@ -1,6 +1,6 @@
 # Brief: merge one vocabulary of the clause census by meaning (read fully first)
 
-Context. Kryta (C:\Users\Apo\Documents\GitHub\Kryta) is a Rust private server for the Guild Wars 1
+Context. Kryta (this repository) is a Rust private server for the Guild Wars 1
 client. Every skill of the game has been written as a structure of clauses
 (`docs/evidence/skill-census/BRIEF-clauses.md` is the form; `docs/evidence/skill-census/clauses/`
 holds the 3,051 results). 77 readers each wrote one block, so the same idea is often written in

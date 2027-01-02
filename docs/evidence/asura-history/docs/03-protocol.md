@@ -1004,7 +1004,7 @@ Client build 39112, `-authsrv 127.0.0.1 -portal 127.0.0.1`, web gate on 6601, id
 | 1 | client -> server | `0x0400` | 16 | version: build 39112, `h0008` 1, `h000C` 4 |
 | 2 | client -> server | `0x4200` | 66 | client seed: the client's public value |
 | 3 | server -> client | `0x1601` | 22 | server seed: `master XOR shared` |
-| 4 | client -> server | `0x8001` | 42 | computer info: `03 00 "Apo" 0f 00 "DESKTOP-..."` |
+| 4 | client -> server | `0x8001` | 42 | computer info: `03 00 "<user>" 0f 00 "DESKTOP-..."` |
 | 5 | client -> server | `0x8002` | 22 | computer hash: build + 16-byte hash |
 | 6 | server -> client | `0x0001` | 10 | session info: a random salt - **the answer to 5** |
 | 7 | client -> server | `0x8000` | 6 | heartbeat |

@@ -1,6 +1,6 @@
 # Brief: what each skill does, as clauses (read fully first)
 
-Context. Kryta (C:\Users\Apo\Documents\GitHub\Kryta) is a Rust private server for the Guild Wars 1
+Context. Kryta (this repository) is a Rust private server for the Guild Wars 1
 client. Before any game mechanic is built, its owner wants one shared model that every mechanic
 plugs into. A first census of the skills recorded each one as flat labels, and that lost how the
 parts fit together. This pass records each skill as a STRUCTURE: what it does, to whom, how much,

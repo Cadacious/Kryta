@@ -18,7 +18,7 @@ is how the documents came to contradict each other.
 ## The target composition
 
 **The server is cloned from the reference's structure, which was read from its own tree on 2026-11-08**
-(`docs/research/azerothcore-structure.md`, checkout `C:\Users\Apo\Documents\GitHub\WowWarband` at
+(`docs/research/azerothcore-structure.md`, checkout `../WowWarband` at
 `30a36ec4d`). The parts, in the reference's terms:
 
 | part | what it is | the reference's shape |

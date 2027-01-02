@@ -9,7 +9,7 @@ live in this tree.
 
 **No tool reads another project's tree at run time.** A tool here takes its input from this repository
 or from the machine, and a fact it needs from outside is imported once, as data, with the import named.
-A port that reaches into `C:\Users\Apo\Documents\GitHub\ASURA` when it runs is not ported yet - it is
+A port that reaches into `../ASURA` when it runs is not ported yet - it is
 borrowed, and the borrow is the thing that breaks when that tree moves.
 
 Two consequences:
@@ -22,7 +22,7 @@ Two consequences:
 
 No Rust code in this tree names ASURA's tree or `research/` at run time; the mentions are citations in
 comments. What remains: `tools/client/sniff-capture.py` still honours the `ASURA_PY32` variable beside
-`KRYTA_PY32`, `tools/import-creation-inventory.py` defaults to `C:\Users\Apo\Documents\GitHub\ASURA`
+`KRYTA_PY32`, `tools/import-creation-inventory.py` defaults to `../ASURA`
 (the provenance run), and the `doc` of most rows in `config/flavors/Vanilla/World/vanilla-title-wire.json` (37 of
 45 tracks, 82 of 98 ranks) cites a capture under `research/`, which is gitignored and so is not in a
 clone.
@@ -342,8 +342,8 @@ field in the header of a capture this tool writes now; the older committed captu
 ## Kryta Recorder
 
 It says what recordings hold that nobody described, and makes new ones. It is in a repository of its own,
-[Kryta-Recordings](https://github.com/apoguita/Kryta-Recordings), beside the recordings people send; its `recorder/README.md`
-says how to run it. On this machine: `C:\Users\Apo\Documents\GitHub\Kryta-Recordings`.
+Kryta-Recordings, beside the recordings people send; its `recorder/README.md`
+says how to run it. On this machine: `../Kryta-Recordings`.
 
 **Ask it before a recording is asked for:** `cargo run --release -- --wanted`, `--events <text>`, `--show <message>`
 in its `recorder/` folder. It reads this repository's `recordings/` when that folder is added to it.

@@ -64,7 +64,7 @@ impl WorldSession {
                 // The body's numbers for its level, full, from the flavor's rules
                 // (`Player::InitStatsForLevel`, `Unit::init_stats_for_level`).
                 let level = u32::from(player.level);
-                if !body.unit.init_stats_for_level(level, self.world.body_rules()) {
+                if !body.init_for_level(level, self.world.body_rules()) {
                     self.say(
                         LogLevel::Warn,
                         format!(
@@ -73,6 +73,7 @@ impl WorldSession {
                         ),
                     );
                 }
+                self.arm(&mut body, player, load);
                 state.place_agent(body);
                 state.start_portal_position((point.0, point.1));
                 vec![player.spawn_answer(map)]
@@ -201,6 +202,7 @@ impl WorldSession {
             agent_id: agent,
             name: sheet.name.clone(),
             account: state.account,
+            security: state.security,
             standing,
             equipped,
             displayed_rank: self.world.titles().initial_display_rank(),
@@ -223,26 +225,29 @@ impl WorldSession {
         // here the copy holds its body and its movement is handled by that copy's update.
         // TEMPORARY - a proof of work (`docs/port/34-world-simulation.md`, "A temporary
         // demonstration"): every agent of the map's population, created at the load.
-        let (others, (content_before, content_after)) = match self.my_copy(state) {
+        let (others, (content_before, content_after)): (Vec<(_, Vec<Vec<u8>>)>, _) = match self.my_copy(state) {
             Some(copy) => match copy.lock() {
                 Ok(mut copy) => {
                     let body = state.take_agent();
                     state.in_world = true;
                     let others = copy.join(me.clone(), std::sync::Arc::clone(&self.queues), body);
-                    (others, copy.population_load_frames())
+                    let states: Vec<_> =
+                        others.iter().map(|other| copy.present_state(other.agent_id, rules)).collect();
+                    (others.into_iter().zip(states).collect(), copy.population_load_frames(rules))
                 }
                 Err(_) => (Vec::new(), (Vec::new(), Vec::new())),
             },
             None => (Vec::new(), (Vec::new(), Vec::new())),
         };
         let mut frames = Vec::with_capacity(40);
-        for peer in &others {
+        for (peer, present) in &others {
             frames.extend(crate::districts::introduction(
                 peer,
                 appearance,
                 self.world.settings().agent_speed,
                 PLAYER_TEAM_TOKEN,
             ));
+            frames.extend(present.iter().cloned());
         }
         // The preferences the character last uploaded (`0x8045`), which the block hands back in
         // `0x00B5`. A read that fails costs the load nothing: the block is then sent without it.
@@ -278,6 +283,7 @@ impl WorldSession {
         frames.extend(
             others
                 .iter()
+                .map(|(other, _)| other)
                 .filter(|other| other.displayed_rank != 0)
                 .map(|other| {
                     title_packets::rank_display(

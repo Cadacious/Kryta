@@ -22,7 +22,7 @@ actor-relative context, server-owned combat mechanics, and the execution mapping
 ## Source and limits of this review
 
 Inspected Py4GW Reforged commit `a5fd2e54d504605200a752b1bc991d618ed33c41`:
-[repository tree](https://github.com/apoguita/Py4GW_Reforged/tree/a5fd2e54d504605200a752b1bc991d618ed33c41).
+repository tree (Py4GW_Reforged at `a5fd2e54`).
 Paths below are relative to that tree. All observations are from source inspection; the source
 is the only witness. No source code was executed, no client capture was made, and no CPU or
 memory benchmark was performed for this workload.
