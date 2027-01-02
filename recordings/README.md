@@ -18,7 +18,7 @@ what to build. The real client remains the acceptance test for any change.
 recordings/
   asura/     recordings made by ASURA's world server, copied from ASURA (18 files)
   gwps/      recordings of the GWPS server (historical, frozen), copied from ASURA (9 files)
-  client/    client-side recordings (the sniff tool, capturing Gw.exe directly) (27 files)
+  client/    client-side recordings (the sniff tool, capturing Gw.exe directly) (121 files)
 ```
 
 Which layer each folder holds - the packed wire frame or the client's message struct - is
@@ -33,7 +33,7 @@ Each of those contains the **kind**, and every kind has an optional **subject** 
 | `login/` | the auth session: handshake, login batch, character list |
 | `world/` | one world process's message trace, one file per run |
 | `session/` | a whole client session (login -> travel -> maps -> exit) |
-| `feature/<subject>/` | one subject per recording: `movement`, `items`, `travel`, `chat`, `maps`, `character_creation`, `preferences` |
+| `feature/<subject>/` | one subject per recording: `movement`, `items`, `travel`, `chat`, `maps`, `character_creation`, `preferences`, `npcs` |
 | `raw/` | `client/` only: unfiltered sniffer captures not yet sorted into a kind (login, title, fresh character, the Northlands) |
 
 ## Naming: the subject first, the date only to disambiguate
@@ -86,7 +86,7 @@ repository. One is copied here, cleaned, when this tree's code or documents rely
 ## The index
 
 `index.jsonl` is one JSON line per indexed recording - the way to search at thousands of files. It
-does not cover the folder: it holds 46 lines (7 `asura`, 37 `client`, 2 `gwps`) for 68 recordings, so
+does not cover the folder: it holds 124 lines (7 `asura`, 115 `client`, 2 `gwps`) for 148 recordings, so
 a file without a line is read from its own header and its folder:
 
 ```json
