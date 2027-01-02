@@ -10,7 +10,7 @@
 //!
 //! A player comes back by itself where its map puts it (`Fighter::home`); a body that is not a player's
 //! comes back where it was put, when its declaration says after how long. A party that is defeated, a
-//! shrine and a resurrection skill are not built. A player who resigned does not come back by itself.
+//! shrine and a resurrection skill are not built.
 
 use super::Laws;
 use super::fight::{milliseconds, notice};
@@ -59,29 +59,6 @@ impl RunningCopy {
             self.happenings.push((killer, Happening::Killed { victim: me }));
         }
         true
-    }
-
-    /// A player who resigned dies: it stands dead until its party returns. What is told is the pair of a
-    /// resigned member's death, `0x002D` and `0x0026 {4}` (`docs/port/09-parity-audit.md`, "The party
-    /// subject"); it costs no morale, which a resigned party has whole again at its outpost (E12).
-    pub(crate) fn die_resigned(&mut self, me: u32) {
-        let now = self.now();
-        let Some(body) = self.bodies.get_mut(&me) else {
-            return;
-        };
-        let alive = !body.combat.is_dead();
-        let at = body.combat.death.map_or(now, |death| death.at);
-        body.combat.death = Some(Death { at, told: true, returns_at: None });
-        if !alive {
-            return;
-        }
-        (body.combat.attack, body.combat.using, body.combat.last_hit) = (None, None, None);
-        body.stand_still();
-        self.happenings.push((me, Happening::Died { killer: None }));
-        self.tell_all(&[
-            death_packets::agent_player_die(me),
-            death_packets::agent_update_flags(me, death_packets::FLAGS_DEAD_PLAYER),
-        ]);
     }
 
     /// The tick of a player's death, in retail's order (seq 329-346).

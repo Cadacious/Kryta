@@ -21,7 +21,7 @@ The states are:
 |---|---|---|
 | R1 a map is a definition, an instance is a running copy | in | `game/Districts/`: `Districts::enter` opens and hands out a copy; `game/Maps/` holds the definition |
 | R2 outposts are shared copies | in | the same copy is handed out while it has room (`a_filled_district_is_left_for_the_first_with_room`) |
-| R3 explorables are private per party | in | an entry opens its own copy, and a party that travels enters the one copy that expects it (`a_party_enters_the_copy_that_expects_it`). Not seen on a client |
+| R3 explorables are private per party | partial | with no parties, one connection is one party, so each entry opens a copy (`an_explorable_gets_a_copy_of_its_own`) |
 | R4 an outpost has numbered districts | in | copies are numbered and the load reports the number in `0x019A` |
 | R5 a new district opens at the allotment | in | `World.DistrictAllotment` (100) and the first-with-room rule; `a_filled_district_is_left_for_the_first_with_room` |
 | R16 one district is enough to begin | in | the first entry opens district 1 and the login answers the district list with exactly one (`authserver/tests/end_to_end.rs` checks the 29-byte answer at the program level: the transaction echoed, eleven language pairs, language 0 with one district) |
@@ -31,7 +31,7 @@ The states are:
 | R37/R38/R39/R40 teardown and the disconnect hold | partial | an empty copy is held 900 s and disposed by the world's tick; a socket that ends is a disconnect (`a_copy_is_held_for_the_hold_and_then_disposed`). The reconnection itself is not built |
 | R11 explorable teardown: 15 minutes after a disconnect, at once when everyone travels out | partial | an empty copy is held 900 s whatever emptied it, outpost and explorable alike (`game/src/Districts/mod.rs:14-15`, `leave`, `sweep`); disposal at once when everyone travels out, and reappearing at the last outpost after the hold, are not built |
 | R35 one party per instance, except PvP | partial | with no parties, one connection is one party, so each explorable entry opens its own copy (`an_explorable_gets_a_copy_of_its_own`); the PvP exception is not built |
-| R36 a party always shares one instance | in | through a doorway and from the world map (`WorldSession::move_party`, `Districts::expect`); `/tp` takes only the one who types it. Not seen on a client |
+| R36 a party always shares one instance | not started | `game/Parties/` is a stub |
 | R41 PvP is in scope, built last | not started | no PvP instance rule exists in `game/Districts/` |
 | R42 a disconnect is any end without a clean shutdown; the member is held soft-disconnected | partial | `GAME_CMSG_DISCONNECT` (`0x8008`) ends the connection in every phase (`WorldSession::dispatch`, ASURA `dispatch.rs:86`), and a socket that ends without it ends it too; the two are not told apart, and with no parties no member is held soft-disconnected |
 | R32 an instance lives while a party is inside | partial | empty copies are disposed by the sweep; full party and re-entry behavior still needs implementation and verification |
@@ -46,11 +46,11 @@ The states are:
 
 | rule | state | where, and what proves it |
 |---|---|---|
-| R6, R7, R8, R9, R10 the party travels as one, the leader drives it | in | any member takes the party through a doorway; a leader's world-map travel counts down and takes it, and a member's asks it to leave the party first (`Handlers/TravelHandler.rs`, `Handlers/PartyHandler.rs`). Not seen on a client |
-| R17, R18, R19 party persistence and leadership | partial | a party is kept from map to map in the world's memory, a leader who leaves hands it on, and a merge picks its leader (`Parties/Rules.rs`); a restart of the server loses it, because no party is in the database |
+| R6, R7, R8, R9, R10 the party travels as one, the leader drives it | not started | `game/Parties/` is a stub |
+| R17, R18, R19 party persistence and leadership | not started | the same |
 | R23, R24, R25, R27 (as R27b corrects it), R28 heroes and henchmen | not started | `game/Heroes/` is a stub |
-| R15 the party cap is not a constant | in | the flavor's `party_sizes.json`, or `World.PartySizeCap` (8), asked by every invitation and accept |
-| R26 an arrival at a smaller cap truncates the party | in | as many travel as the destination holds, the leader first; the others stay where they are, in the party that is left (`rules::travelling_count`). Not seen on a client |
+| R15 the party cap is not a constant | data | `World.PartySizeCap` (8) in `game/World/WorldConfig.rs`; no per-map cap is read at run time, and nothing applies the cap yet |
+| R26 an arrival at a smaller cap truncates the party | not started | needs parties |
 
 ## Character creation
 
@@ -77,9 +77,9 @@ screen's conversation", is the frames.
 | R29, R30, R31 what is in a map before anyone arrives | blocked | live initialization captures contain agent-creation observations (`docs/port/12-research-and-control-panel.md`); the map NPC population and its spawn rows are not implemented |
 | R34 the compass range gates spawns and ticks | blocked | needs agents; the range is a setting (`World.CompassRange` 10,000) |
 | R43 aggro is a bubble | not started | needs agents |
-| R44 death and the death penalty | partly | `game/src/Combat/Death.rs`, by `death-rules.json`; not kept from map to map. A party is defeated by resigning only. Not seen on a client |
+| R44 death and the death penalty | partly | `game/src/Combat/Death.rs`, by `death-rules.json`; not kept from map to map, and no party defeat. Not seen on a client |
 | R46 pre-Searing level convention | not started | no levelling beyond the row's `level` 1 |
-| R48 level 20 and experience | partial | the curve, the level and the skill points follow from the total (`Characters/Experience.rs`), set by `/modify experience`; no kill or quest gives any |
+| R48 level 20 and experience | not started | `characters.level`/`experience` columns exist; nothing changes them |
 | R50 skills: quests, trainers, capture | not started | a skill can be used (`game/src/Skills/Using.rs`); nothing gives a character one |
 | R51 attribute points from level-ups | not started | |
 | R55 a quest affects only the log | not started | `game/Quests/` is a stub |
@@ -102,7 +102,7 @@ screen's conversation", is the frames.
 | R52 missions are instances with success/failure | not started | |
 | R56 a mission outpost presents the Enter Mission button | data | `World.MissionButton` setting; the button is the client's |
 | R55 quests | not started | |
-| the chat and social wire | All, Team, Trade, whispers, emotes and the commands in; friends and alliance not started; guilds below | `game/Chat/` holds the reference's three commands and `/maps`' table, and the connection answers `0x8064` with the measured pair (`0x005D`, `0x0061`, `docs/decisions/0012-chat-text-is-sent.md`; the handler is ported from `ASURA/crates/asura-world/src/chat.rs`), and `worldserver/tests/end_to_end.rs` speaks a line and types the commands against the program; `game/Guilds/` is a stub |
+| the chat and social wire | All, Team, Trade, whispers, emotes and the commands in; guilds, friends and alliance not started | `game/Chat/` holds the reference's three commands and `/maps`' table, and the connection answers `0x8064` with the measured pair (`0x005D`, `0x0061`, `docs/decisions/0012-chat-text-is-sent.md`; the handler is ported from `ASURA/crates/asura-world/src/chat.rs`), and `worldserver/tests/end_to_end.rs` speaks a line and types the commands against the program; `game/Guilds/` is a stub |
 | R106, R107 whispers | in code, not seen on a client | `ChatHandler.rs`, `whisper`: the sender is told when the player is not online; the receiver is told on its login connection, in any map. A player on another world, or between two maps, counts as not online |
 | R108 Team chat alone | in code | the line, then the client's "No one hears you." (`what_two_players_in_a_map_are_told_of_each_others_chat`) |
 | R109 Trade only in outposts | **not followed**: retail echoed a Trade line in an explorable (`trade-explorable.jsonl` seq 47-48), and so does this server | open issue 73 |
@@ -110,7 +110,7 @@ screen's conversation", is the frames.
 | R111 an unknown command gets nothing | **not followed**: every unknown command is answered with AzerothCore's text | open issue 73 |
 | R112 emotes | in code, not seen on a client | `chat.json`, `perform_emote` |
 | R113 the throttle | in code with the recording's numbers, 3 lines in 8.5 s, not the rule's 5 and 30 s | `throttle.jsonl`; open issue 73 |
-| guilds, friends, alliance | partial | a guild is founded, left, and its announcement set; an invitation is recorded and cannot be accepted yet (`docs/port/09-parity-audit.md` 7f). Friends and alliances not started |
+| guilds, friends, alliance | not started | `game/Guilds/` is a stub |
 | titles and character slots | partial - the test display sends 33 captured rank-zero rows and 12 captured earned states. Metrics report zero. Character slots have not started | `titles.json` lists the vanilla IDs and custom definitions. `vanilla-title-wire.json` holds captured metadata for the stock packets. The patched client fetches the custom text from Kryta. [Title research](19-title-research.md) |
 
 ## Every number

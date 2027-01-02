@@ -8,15 +8,12 @@
 //! `:279-302`), the travel object's touch (`answer_travel_init`, `:132-169`), and the doorway a step
 //! crossed (`cross_portal`, `:319-388`). Every one of them ends in `begin_transfer` (`:401-534`).
 //!
-//! A player's party goes with it through a doorway, and with its leader from the world map
-//! (`PartyHandler.rs`, `move_party`, which ends in the same `begin_transfer` once for each member).
-//!
-//! Each trigger is an `impl WorldSession` method the session calls.
+//! Each trigger is an `impl WorldSession` method the session calls; `begin_transfer` is private to
+//! this file.
 
 use common::logging::LogLevel;
 
 use crate::server::world_session::CharacterSheet;
-use crate::parties::rules;
 use crate::server::packets::{
     agent_packets, character_packets, misc_packets, party_packets,
 };
@@ -99,7 +96,7 @@ impl WorldSession {
             );
             return;
         };
-        self.move_party(state, peer, sheet, &destination, landing, &[]);
+        self.begin_transfer(state, peer, sheet, &destination, landing);
     }
 
     /// `GAME_CMSG_PARTY_TRAVEL` (`0x80B1`, nine bytes): the client asks for an instance from the
@@ -108,14 +105,7 @@ impl WorldSession {
     /// `ASURA/crates/asura-world/src/travel.rs`, `handle_party_travel`: the first two bytes are the
     /// instance it wants; a map this world does not host is refused by saying so, and a map it hosts goes
     /// to `begin_transfer`. The nine bytes are the client's own frame - `B1 80 | 94 00 | 02 | 00 00 | 0...`
-    /// in the working implementation's log - of which the instance is read, and the last byte: 0 when the
-    /// player has confirmed what it was asked with `0x01E7`.
-    ///
-    /// What it does to a party is `rules::travel_request`'s answer, and the questions are the client's own
-    /// (`ASURA/crates/asura-world/src/travel.rs:447-518`): a member, or anyone in an explorable, leaves its
-    /// party and travels alone, asked first with `0x01E7 {4}`; a leader in an outpost takes its party after
-    /// the countdown, and when a member has not unlocked the destination it is asked with `0x01E7 {5}`,
-    /// and the others then go at once.
+    /// in the working implementation's log - of which only the instance is read here, exactly as there.
     pub(crate) fn answer_party_travel(
         &self,
         state: &mut Connection,
@@ -153,113 +143,7 @@ impl WorldSession {
             );
             return;
         };
-        let me = state.player_id();
-        let in_outpost = self.is_outpost(state.map_id());
-        let confirmed = body.get(6) == Some(&0);
-        let (leader, size) =
-            self.in_copy(state, |copy, _, _| copy.parties.leader_and_size(me)).unwrap_or((me, 1));
-        match rules::travel_request(in_outpost, leader == me, size as usize) {
-            rules::TravelRequest::Alone => {
-                self.begin_transfer(state, peer, sheet, &destination, None, 0);
-            }
-            rules::TravelRequest::LeavesParty if !confirmed => {
-                let question = party_packets::party_travel_confirmation(party_packets::TRAVEL_LEAVES_PARTY);
-                self.send(peer, &[question], "the question whether to leave the party");
-            }
-            rules::TravelRequest::LeavesParty => {
-                self.in_copy(state, |copy, _, _| {
-                    let here = self.party_here(state, copy);
-                    if let Some(plan) = crate::parties::leave_to_travel_grey(&mut copy.parties, &here) {
-                        copy.deliver(&plan);
-                    }
-                });
-                self.begin_transfer(state, peer, sheet, &destination, None, 0);
-            }
-            rules::TravelRequest::PartyAfterCountdown => {
-                let left_out = self.members_without(state, destination.id);
-                if left_out.is_empty() {
-                    self.start_countdown(state, peer, &destination);
-                } else if confirmed {
-                    self.move_party(state, peer, sheet, &destination, None, &left_out);
-                } else {
-                    let question =
-                        party_packets::party_travel_confirmation(party_packets::TRAVEL_LEAVES_MEMBERS);
-                    self.send(peer, &[question], "the question whether to leave members behind");
-                }
-            }
-        }
-    }
-
-    /// The members of this player's party, in the map, who have not unlocked a map
-    /// (`rules::follows_to_outpost`). One whose row cannot be read goes with its leader.
-    fn members_without(&self, state: &Connection, map_id: u32) -> Vec<u32> {
-        let me = state.player_id();
-        let others: Vec<(u32, [u8; 16])> = self
-            .in_copy(state, |copy, _, _| {
-                let present = copy.parties.party_of(me).map(|party| party.present()).unwrap_or_default();
-                present
-                    .into_iter()
-                    .filter(|member| *member != me)
-                    .filter_map(|member| copy.view(member).map(|view| (member, view.character)))
-                    .collect()
-            })
-            .unwrap_or_default();
-        let Some(characters) = self.characters() else {
-            return Vec::new();
-        };
-        others
-            .into_iter()
-            .filter(|(_, character)| {
-                characters
-                    .unlocked_maps(&crate::characters::uuid_text(character))
-                    .is_ok_and(|unlocked| !rules::follows_to_outpost(unlocked.contains(&map_id)))
-            })
-            .map(|(member, _)| member)
-            .collect()
-    }
-
-    /// The leader's party travels when the countdown ends: each member in the map is shown it, with the
-    /// destination's name (`ASURA/crates/asura-world/src/party.rs:1696-1767`). A map whose name the
-    /// pack does not give a number for is counted down without the window, because a window with no name
-    /// ends the client.
-    fn start_countdown(&self, state: &Connection, peer: &str, destination: &crate::world::MapEntry) {
-        let me = state.player_id();
-        let seconds = self.world.settings().countdown_secs;
-        let started = self.in_copy(state, |copy, _, _| {
-            let ends_at = copy.due_in(std::time::Duration::from_secs(u64::from(seconds)));
-            let countdown = crate::parties::Countdown { ends_at, destination: destination.clone() };
-            if !copy.parties.start_countdown(me, countdown) {
-                return false;
-            }
-            let present = copy.parties.party_of(me).map(|party| party.present()).unwrap_or_default();
-            if let Some(name_id) = destination.name_id {
-                let name = party_packets::encoded_string_id(name_id);
-                for member in present {
-                    let initiator = u8::from(member == me);
-                    copy.tell_player(
-                        member,
-                        &[
-                            party_packets::party_lock(2, initiator),
-                            party_packets::instance_travel_timer(
-                                u16::try_from(seconds).unwrap_or(u16::MAX),
-                                initiator,
-                                &name,
-                            ),
-                        ],
-                    );
-                }
-            }
-            true
-        });
-        if started == Some(true) {
-            self.say(
-                LogLevel::Debug,
-                format!(
-                    "Gameplay connection from {peer}: party: player {me} leads its party to map {} in {seconds} s.",
-                    destination.id
-                ),
-            );
-        }
+        self.begin_transfer(state, peer, sheet, &destination, None);
     }
 
     /// The frames a travel puts on the wire, in the working implementation's own order
@@ -267,16 +151,13 @@ impl WorldSession {
     /// its walk stops, the redirect names where to reconnect and with what token, the map update follows
     /// in its twelve-byte form, and the travelling body is withdrawn from the map it is leaving - the party
     /// size, the party, the player and the agent.
-    ///
-    /// `district` is the district of the destination that expects this player's party, or 0.
-    pub(crate) fn begin_transfer(
+    fn begin_transfer(
         &self,
         state: &mut Connection,
         peer: &str,
         sheet: &CharacterSheet,
         destination: &crate::world::MapEntry,
         landing: Option<(f32, f32)>,
-        district: u32,
     ) -> bool {
         // A travel already in flight owns this connection: the client is about to reconnect, and a
         // second redirect would send it two.
@@ -310,6 +191,7 @@ impl WorldSession {
         let player_token = u32::from_le_bytes(token_bytes);
         let account = state.account;
         let language = 0;
+        let district = 0;
 
         // The hand-off, written before the redirect: the connection the client is about to open reads it
         // to learn the map and the district. It is the login database's row, because that is where this
@@ -538,7 +420,7 @@ impl WorldSession {
         }
         // Said before the redirect, which is the last thing this connection is sent.
         self.answer_line(state, peer, &format!("Travelling to {label}."));
-        if !self.begin_transfer(state, peer, sheet, &destination, None, 0) {
+        if !self.begin_transfer(state, peer, sheet, &destination, None) {
             self.answer_line(state, peer, "The travel failed. The server's log says why.");
         }
     }

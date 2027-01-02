@@ -18,7 +18,7 @@ What a flavor's folder holds:
 | folder | holds | who reads it |
 |---|---|---|
 | `World/` | the world pack: `maps/<campaign>/<area>/<kind>/<map id>/` with one folder for each map (a map with no campaign is `maps/unplaced/<map id>/`), the creation screen's content, the title catalogue and the campaign start maps (`docs/decisions/0014-the-world-content-is-a-pack.md`) | `worldserver`, at start-up, through `WorldPack` in `worldserver.json`; `authserver` reads the pack's `titles.json` and map files through the same `WorldPack` (`ClientLink.TitleWorldConfig`); the panel (`tools/manage`) reads the pack named there |
-| `Server/` | the command table, `commands.json`: each command's help text and, where it differs, its security level (`docs/decisions/0011-the-command-surface-is-content.md`); and `guilds.json`, what a new guild starts with | `worldserver`, at start-up, through `CommandsFile` and `GuildsFile` |
+| `Server/` | the command table, `commands.json`: each command's help text and, where it differs, its security level (`docs/decisions/0011-the-command-surface-is-content.md`) | `worldserver`, at start-up, through `CommandsFile` |
 | `Client/` | what `Kryta.dll` inside a patched client is given over the client link: the offset documents its features find the client's functions by | `authserver`, at start-up, through `ClientLink.Directory`; it checks each document and sends them to every client that connects |
 
 Nothing is shared between flavors: a flavor that inherits nothing is one whose numbers can be

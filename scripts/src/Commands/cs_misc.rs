@@ -96,9 +96,7 @@ impl CommandScript for MiscCommandscript {
                 rbac::RBAC_PERM_COMMAND_HELP,
                 Console::Yes,
             ),
-            ChatCommandBuilder::command("resign", handle_resign_command, 0, Console::No),
             ChatCommandBuilder::command("stuck", handle_stuck_command, 0, Console::No),
-            ChatCommandBuilder::command("xp", handle_xp_command, 0, Console::No),
         ]
     }
 }
@@ -247,25 +245,6 @@ fn handle_help_command(handler: &mut ChatHandler<'_>, (cmd,): (Tail,)) -> bool {
     true
 }
 
-/// `resign`: Guild Wars' own, typed in the chat. The session answers it.
-fn handle_resign_command(handler: &mut ChatHandler<'_>, (): ()) -> bool {
-    let Some(session) = handler.session() else {
-        return false;
-    };
-    session.resign();
-    true
-}
-
-/// `xp`: the speaker's experience, level and skill points (`ASURA/crates/asura-world/src/chat.rs:624-631`).
-fn handle_xp_command(handler: &mut ChatHandler<'_>, (): ()) -> bool {
-    let Some(session) = handler.session() else {
-        return false;
-    };
-    let line = super::progress_line(&session.progress());
-    session.send_sys_line(&line);
-    true
-}
-
 /// `stuck`: the frame that says where the speaker's agent stands, sent to the speaker.
 fn handle_stuck_command(handler: &mut ChatHandler<'_>, (): ()) -> bool {
     let mut frame = None;
@@ -361,9 +340,6 @@ mod tests {
             std::mem::take(&mut master.lines)
         };
         let none = "No walk is being recorded. /debug walk start starts one.";
-        // This session has no character, so its progress is empty and cannot be changed.
-        assert_eq!(say("xp"), ["Experience 0, level 0, skill points 0 of 0 earned."]);
-        assert_eq!(say("modify experience 2000")[0], "This session has no character.");
         assert_eq!(say("debug walk mark \"too early\""), [none]);
         assert_eq!(say("debug walk stop"), [none]);
         assert_eq!(say("debug walk start"), [format!("Recording your walk: {}", path.display())]);
@@ -450,13 +426,6 @@ mod tests {
             security: common::common::AccountTypes::GameMaster,
             standing: game::districts::Standing { position: (0.0, 0.0), plane: 0, direction: (1.0, 0.0) },
             equipped: [0; 9],
-            character: [0; 16],
-            appearance: 0x0310_0000,
-            profession: 1,
-            secondary_profession: 0,
-            level: 1,
-            wearing: Vec::new(),
-            guild: None,
             displayed_rank: 0,
             map_id: 280,
             district: 1,

@@ -13,7 +13,7 @@
 use common::logging::LogLevel;
 
 use crate::agents::player::{PLAYER_TEAM_TOKEN, UNLOCKED_MAP_ZEROS};
-use crate::server::packets::{character_packets, party_packets};
+use crate::server::packets::{character_packets, item_packets, misc_packets, title_packets};
 use crate::server::world_session::{Connection, MapLoad, WorldSession};
 
 impl WorldSession {
@@ -63,7 +63,7 @@ impl WorldSession {
                 );
                 // The body's numbers for its level, full, from the flavor's rules
                 // (`Player::InitStatsForLevel`, `Unit::init_stats_for_level`).
-                let level = u32::from(player.progress.level);
+                let level = u32::from(player.level);
                 if !body.init_for_level(level, self.world.body_rules()) {
                     self.say(
                         LogLevel::Warn,
@@ -123,10 +123,6 @@ impl WorldSession {
         let (agent, player) = (told.agent, told.player);
         let (position, plane) = (told.position, told.plane);
         let (appearance, equipped) = (told.appearance, told.equipped);
-        // What it wears, a piece each, as the others are shown it.
-        let wearing: Vec<_> = crate::creation::equipped_bag(self.world.creation())
-            .map(|bag| inventory.items_in(bag.id).into_iter().map(crate::creation::named_item).collect())
-            .unwrap_or_default();
         // The instance this character is now standing in is **reached**, so it is
         // unlocked - the walk sets the bit and the bit never gates the walk
         // (`ASURA/crates/asura-world/src/player.rs:442-462`). Written before the bitmap
@@ -193,16 +189,15 @@ impl WorldSession {
         let load_ms = u32::try_from(load.load_started.elapsed().as_millis())
             .unwrap_or(u32::MAX);
 
-        // Its guild, read before the copy is locked. The creation instance has no character to be in one.
-        if !map.is_creation() {
-            self.load_guild(state, peer, sheet);
-        }
+        // Everyone already in this copy of the map is introduced first: the player, its
+        // party size, its party and its agent, in that order
+        // (`ASURA/crates/asura-world/src/player.rs:499-501`, `introduction`).
         let standing = crate::districts::Standing {
             position,
             plane,
             direction: (0.0, 1.0),
         };
-        let mut me = crate::districts::PeerView {
+        let me = crate::districts::PeerView {
             player_id: player,
             agent_id: agent,
             name: sheet.name.clone(),
@@ -210,13 +205,6 @@ impl WorldSession {
             security: state.security,
             standing,
             equipped,
-            character: sheet.uuid,
-            appearance,
-            profession: sheet.profession,
-            secondary_profession: sheet.secondary_profession,
-            level: sheet.level,
-            wearing,
-            guild: None,
             displayed_rank: self.world.titles().initial_display_rank(),
             map_id: map.id,
             district: state.district(),
@@ -237,21 +225,30 @@ impl WorldSession {
         // here the copy holds its body and its movement is handled by that copy's update.
         // TEMPORARY - a proof of work (`docs/port/34-world-simulation.md`, "A temporary
         // demonstration"): every agent of the map's population, created at the load.
-        // Its party is the one it travelled with, or one of its own, in the copy's table from here.
-        let mut others = Vec::new();
-        let mut content = (Vec::new(), Vec::new());
-        let mut party = None;
-        if let Some(copy) = self.my_copy(state)
-            && let Ok(mut copy) = copy.lock()
-        {
-            let body = state.take_agent();
-            state.in_world = true;
-            me.guild = state.guild.as_ref().map(|membership| copy.badge(&membership.guild));
-            others = copy.join(me.clone(), std::sync::Arc::clone(&self.queues), body);
-            party = Some(copy.parties.enter(player));
-            content = copy.population_load_frames(rules);
+        let (others, (content_before, content_after)): (Vec<(_, Vec<Vec<u8>>)>, _) = match self.my_copy(state) {
+            Some(copy) => match copy.lock() {
+                Ok(mut copy) => {
+                    let body = state.take_agent();
+                    state.in_world = true;
+                    let others = copy.join(me.clone(), std::sync::Arc::clone(&self.queues), body);
+                    let states: Vec<_> =
+                        others.iter().map(|other| copy.present_state(other.agent_id, rules)).collect();
+                    (others.into_iter().zip(states).collect(), copy.population_load_frames(rules))
+                }
+                Err(_) => (Vec::new(), (Vec::new(), Vec::new())),
+            },
+            None => (Vec::new(), (Vec::new(), Vec::new())),
+        };
+        let mut frames = Vec::with_capacity(40);
+        for (peer, present) in &others {
+            frames.extend(crate::districts::introduction(
+                peer,
+                appearance,
+                self.world.settings().agent_speed,
+                PLAYER_TEAM_TOKEN,
+            ));
+            frames.extend(present.iter().cloned());
         }
-        let (content_before, content_after) = content;
         // The preferences the character last uploaded (`0x8045`), which the block hands back in
         // `0x00B5`. A read that fails costs the load nothing: the block is then sent without it.
         let preferences = match self.characters() {
@@ -273,46 +270,28 @@ impl WorldSession {
             }
             _ => None,
         };
-        let mut frames = told.load_block(
-            self.world.settings(),
+        frames.extend(told.load_block(
+            &self.world.settings(),
             load_ms,
             &unlocked,
             self.world.titles(),
             preferences.as_deref(),
             &vitals,
             &content_before,
+        ));
+        // Send peer selections after this load has defined the corresponding ranks.
+        frames.extend(
+            others
+                .iter()
+                .map(|(other, _)| other)
+                .filter(|other| other.displayed_rank != 0)
+                .map(|other| {
+                    title_packets::rank_display(
+                        other.player_id as u16,
+                        other.displayed_rank,
+                    )
+                }),
         );
-        // The party state every load ends with, its guild in front of its party, and its party as the copy
-        // has it (`ASURA/crates/asura-world/src/player.rs:735-775`).
-        crate::parties::splice_load_tail(&mut frames, self.is_outpost(map.id));
-        if !map.is_creation() {
-            self.splice_guild_block(state, peer, &mut frames, me.guild.as_ref());
-        }
-        if let Some(party) = &party {
-            crate::parties::splice_load_section(&mut frames, party, player);
-        }
-        // Everyone already in this copy is introduced **after** the load's block
-        // (`ASURA/crates/asura-world/src/player.rs:784-830`): before it, the client created them before it
-        // knew its own team (`0x00F2`), and took them for enemies. Then the members of its party it has
-        // just met are in the map.
-        if let Some(copy) = self.my_copy(state)
-            && let Ok(copy) = copy.lock()
-        {
-            for other in &others {
-                let of = copy.parties.leader_and_size(other.player_id);
-                frames.extend(crate::districts::introduction(
-                    other,
-                    of,
-                    self.world.settings().agent_speed,
-                    PLAYER_TEAM_TOKEN,
-                ));
-                frames.extend(copy.present_state(other.agent_id, rules));
-            }
-        }
-        if let Some(party) = &party {
-            let met: Vec<u32> = others.iter().map(|other| other.player_id).collect();
-            frames.extend(crate::parties::in_map_notices(party, player, &met));
-        }
         // TEMPORARY: the map's NPCs follow the load's last message, as retail's isle sends them
         // (`arrive-and-tour.jsonl` seq 1155-1375; `Districts/Sight.rs`).
         frames.extend(content_after);
@@ -327,25 +306,32 @@ impl WorldSession {
                 others.len()
             ),
         );
-        // And the others are told this body is here, with the same introduction; then the members of its
-        // party, that it is in the map (`ASURA/crates/asura-world/src/player.rs:844-854`). In that order:
-        // a member named before its introduction is a blank row in the party window.
+        // And the others are told this body is here: the introduction, then the items it
+        // wears in the form a bag slot uses (`CREATE_UNNAMED_ITEM`, `GameSrv_BroadcastPlayerEquippedItems`,
+        // `GmItem.c:129-160`), then what the agent is drawn wearing and its cape - the
+        // reference's own order (`ASURA/crates/asura-world/src/player.rs:509-532`).
+        let mut mine = crate::districts::introduction(
+            &me,
+            appearance,
+            self.world.settings().agent_speed,
+            PLAYER_TEAM_TOKEN,
+        );
+        if let Some(bag) = crate::creation::equipped_bag(self.world.creation()) {
+            for item in inventory.items_in(bag.id) {
+                mine.push(item_packets::create_unnamed_item(
+                    &crate::creation::named_item(item),
+                ));
+            }
+        }
+        mine.push(misc_packets::update_agent_visual_equipment(agent, equipped));
+        mine.push(misc_packets::agent_display_cape(agent, 1));
+        if me.displayed_rank != 0 {
+            mine.push(title_packets::rank_display(player as u16, me.displayed_rank));
+        }
         if let Some(copy) = self.my_copy(state)
             && let Ok(copy) = copy.lock()
         {
-            let mine = crate::districts::introduction(
-                &me,
-                copy.parties.leader_and_size(player),
-                self.world.settings().agent_speed,
-                PLAYER_TEAM_TOKEN,
-            );
             copy.broadcast(player, &mine);
-            if let Some(party) = &party {
-                let entered = party_packets::party_member_enter_world(party.party_id, player as u16);
-                for member in party.present().into_iter().filter(|member| *member != player) {
-                    copy.tell_player(member, std::slice::from_ref(&entered));
-                }
-            }
         }
     }
 }

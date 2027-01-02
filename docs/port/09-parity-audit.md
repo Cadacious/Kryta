@@ -126,9 +126,6 @@ ASURA's table marks 36 rows `Handled`; its dispatch also answers `0x80C1`, which
 | `0x808B` | `GAME_CMSG_CHAR_CREATION_CONFIRM` (58) | `creation.rs:346` | handled | **ported thin**: the counted name and the appearance word are read and written (the row writer is shared with the management panel, while starting inventory and unlock initialization remain in the handler); the next dword (8 bytes of which only the first 4 are the appearance's unused half) and the trailing `createFlags` - Reforged `0x1`, Dhuum `0x2`, Melandru `0x4` (`docs/game-rules.md` E222-E223) - are read by neither this tree nor ASURA, and no column stores them |
 | `0x8090` | `GAME_CMSG_INSTANCE_LOAD_REQUEST_PLAYERS` (19) | `player.rs:430` | handled | ported |
 | `0x8091` | `GAME_CMSG_INSTANCE_LOAD_REQUEST_ITEMS` (4) | `item.rs:448` | handled | ported: ASURA sends no `0x015E` either |
-| `0x809C`, `0x809D`, `0x809E`, `0x80A0`, `0x80A2`, `0x80A9` | the party window's requests | ASURA `071735e`, `dispatch.rs:102-114` | `answer_party_request` | ported, 7e |
-| `0x80A3`, `0x80A7` | `GAME_CMSG_PARTY_CANCEL_ENTER_CHALLENGE`, `GAME_CMSG_PARTY_RETURN_TO_OUTPOST` | ASURA `071735e`, `party.rs` | `answer_cancel_countdown`, `answer_return_to_outpost` | ported, 7e |
-| `0x8036`, `0x80B5`, `0x80BB`, `0x80BE` | the guild panel's requests | ASURA `071735e`, `guild.rs` | `game/src/Handlers/GuildHandler.rs` | ported, 7f |
 | `0x80B1` | `GAME_CMSG_PARTY_TRAVEL` (9) | `travel.rs:279`, `handle_party_travel` | `answer_party_travel` and `begin_transfer` | ported |
 | `0x80C1` | `GAME_CMSG_TRAVEL_INIT` (10) | `travel.rs:147`, `handle_travel_init` (`dispatch.rs:73`) | `answer_travel_init` | ported - **missing until round 17**, and it starts no transfer in either tree |
 
@@ -248,11 +245,6 @@ selection is kept for the commands.
 | `0x01A6` | transfer game server info (39) | `transfer_game_server_info` (`game/mod.rs:839`, 46 bytes) | `misc_packets::transfer_game_server_info` | retail's six fields (`recordings/client/feature/character_creation/maps-tour.jsonl` seq 1), widths from Eden's `Redirect` row. ASURA's five dwords left 7 bytes a client read as another message |
 | `0x01AC` | ready for a spawn | `ready_for_map_spawn` | same | ported |
 | `0x01B3` | which party the character is in | `character_update_party` | same | ported |
-| `0x01BC`, `0x01BE`, `0x01BF`, `0x01C5`-`0x01CB`, `0x01CE`-`0x01D1`, `0x01D9`, `0x01DA`, `0x01E0`, `0x01E7` | the party: its travel, its invitations, its members, its defeat | ASURA `071735e` | `party_packets` | ported, 7e |
-| `0x00C3`, `0x00C4`, `0x00CA`, `0x00CC`, `0x0084`, `0x0118`-`0x0133` | the guild | ASURA `071735e` | `guild_packets` | ported, 7f |
-| `0x00A6` | a player's professions | ASURA `071735e`; `pre-searing-load-3.jsonl` seq 210-228 | `agent_packets::agent_update_profession` | ported |
-| `0x00EE` | a change of experience | ASURA `071735e`, `skill.rs:19-28` | `character_packets::agent_kill_reward` | ported, 7f |
-| `0x015E` | a piece another player wears | ASURA `071735e`; `pre-searing-load-3.jsonl` seq 210-228 | `item_packets::item_low_detail` | ported |
 | `0x01CC` | party player add | `party_player_add` | same | ported |
 | `0x01D3` | party create | `party_create` | same | ported |
 | `0x01D4` | party member stream end | `party_member_stream_end` | same | ported |
@@ -284,7 +276,7 @@ sniffer's; this tree has both forms of each movement builder (`agent_packets`, 4
 | custom title text (the client link) | ASURA `asura-webgate/src/lib.rs:136-195` has the stock login routes, and none for this | A patched client is given public custom text for rows numbered 48 and above, from the same world-pack catalog that supplies the gameplay title records. `Kryta.dll` receives it over the client link, a connection of its own to the login program (`authserver/src/Server/client_link.rs`, messages in `tools/client-link`). The stock login and title packet layouts stay the same, and nothing is added to the game connection. | no source: no project and no recording has it. Kryta's own custom-client feature, added and approved by the owner. Rebuilt on the DLL platform and tested by the owner on 2026-11-23. [The client platform](22-client-platform.md), [title research](19-title-research.md) |
 | one login per account | OpenTyria `AuthSrv.c:792-796` meets the case, refuses the new login and leaves the kick as a note; `ENetError` 0x23, "another client has connected using your account", is in Headquarter `code/client/error.c:33` and Eden `docs/re/auth-messages-atoc.md` | A login closes the login connection that held its account (`authserver/src/Server/logins.rs`), and the world closes that client's gameplay connections when the new login reaches a map (`game/src/Accounts/Logins.rs`; the login's number travels on the travel row) - owner, 2026-11-23. The displaced client is sent nothing: no source shows the message that carries 0x23 to a client that asked nothing. | **ported thin** - the owner's rule in both programs, without retail's notice |
 | the travel | `0x00F1` (`agent_update_effects`), `0x0028`, the redirect `0x01A6`, `0x0099`, `0x00B0`, `0x00B1`, `0x005A`, `0x0021` (`travel.rs:480-518`) | the same eight, in the same order, out of `begin_transfer` | ported: the crossing starts it from a step (`cross_portal`) and hands its landing over; the seat reservation is 7.4's named difference |
-| a player joining a map others are in | `introduction` and `farewell` (`0x005A`, `0x0021`) (ASURA `071735e`, `instance.rs:1031-1124`, `player.rs:784-854`) | the same, after the newcomer's own block, out of `game/Districts/Peers.rs`; the whole introduction is in `docs/port/02-wire.md` and in retail's order (`pre-searing-load-3.jsonl` seq 210-228, 299-312) | ported; retail repeats the title's record `0x00F3` before `0x00F4`, this tree sent it in the load |
+| a player joining a map others are in | `introduction` (`0x0059`, `0x00B0`, `0x00B1`, `0x0020`) and `farewell` (`0x005A`, `0x0021`) (`instance.rs:432-473`, `player.rs:499-532`) | the same, plus the worn items in the unnamed form and the agent's look, out of `game/Districts/Peers.rs` | ported |
 | chat | `0x005D` body plus `0x0061` who spoke, and every generated answer printed (`chat.rs:193-353`) | `0x005D`* then `0x0061`, broadcast to the map and district, and every generated answer **sent** as `0x005D`* + `0x005E` on `Channel_Global` | ported with one corrected divergence: ASURA prints the answers and its two tags are eight body bytes where the wire has three. The reference sends them (`GmChat.c:116-143`), the client renders the pair (`Rurik/studies/chat/FINDINGS.md:263-268`), and both frames go to the asker rather than the body to everyone plus a tag to one (`0012-chat-text-is-sent.md`). A Team line goes to the party, which is the speaker alone until parties are here; then the notice, or the throttle's refusal in place of the line (`game/src/Chat/Rules.rs`). `0x0106`, retail's answer to a line it did not handle (`commands-and-emote.jsonl` seq 327), is **not sent**: its number is a place in the client's own list of the last sixteen lines it sent (`docs/game-rules.md` E88), the client then sends that line again on the login connection, and this server answers an unknown command itself |
 | the exploration grid | `0x008B` then `0x008A`, 0.58-0.73 s into the load, once per instance (`cartography.rs`, `map.rs:22-48`) | the same two, right after the instance's record, with every band empty (`maps::cartography::init_frames`) | ported |
 | the instance table | `0x01A0` batches of fifteen pairs, in the same phase (`instance_table.rs`, `map.rs:49-58`) | the same batches, from every map record with a value (`maps::instance_table::table_for`) | ported |
@@ -375,7 +367,7 @@ practice target's. Built in `DeathPackets.rs`, sent by `game/src/Combat/Death.rs
 **Ported thin.** What the others see of a player's death and return is in no recording: they are sent
 `0x00F1`, `0x002D` and `0x0026`, and at its return also `0x002C` and [55]. Retail removes and creates agents around a
 returning player by range (seq 384-400), which this tree does not do. `0x009F` [32, 101, 0], seen at the killer, is not
-sent: what it means is not known. A defeated party's messages are in 7e.
+sent: what it means is not known. Nor is any message of a defeated party.
 
 ## 6. What the protocol audit says, in numbers
 
@@ -393,9 +385,6 @@ sent: what it means is not known. A defeated party's messages are in 7e.
 | sequences | **14**: the 11 of ASURA's ported, none ported thin and none missing; the title block and the effects on a body, ported thin from recordings; and the custom title text, which has no source |
 | the packet table | identical, 782 rows (682 game + 100 auth) |
 | `ASURA/crates/asura-world/src` | 35 files | all 35 have a verdict in 9: 28 ported (code or data), 4 this tree's arrangement, 3 ASURA's own harness |
-
-These counts are measured against ASURA `ca9f532`. The party, guild and experience subjects come from the
-newer `071735e` and are beyond them; their verdicts are in 7e and 7f.
 
 ## 7. The defects, in the order the client feels them
 
@@ -687,88 +676,6 @@ type's own times the cosine here, which is how fast the client slides sideways; 
 at a plane's edge, with its factor, which is not sent; 15 of the 525 first points; and,
 of the points at which a held heading goes on, 26 of 48 (seq 1756-7300) differ from retail's, most by a few
 units.
-
-## 7e. The party subject
-
-**Ported by aeratemark (pull request 1) from ASURA `071735e`**: `asura-world/src/party.rs` (2,222 lines), the
-party half of `travel.rs`, and `asura-rules/src/party.rs` (332 lines). That commit, and the recordings of
-2026-11-06 it cites (`titles-live-*`, `multiplay*`), are not among this project's copies, so their line and
-sequence numbers are the porter's and were not checked again here. What could be checked was: the
-introduction's order against `recordings/client/feature/maps/pre-searing-load-3.jsonl` (seq 210-228 and
-299-312). The arrangement was then changed to this tree's running copies; that one has not been seen on a
-client.
-
-| area | this tree | verdict |
-|---|---|---|
-| sizes: how many a map's party holds | `World::max_party_size`: the flavor's `party_sizes.json`, else `PartySizeCap` (R15) | ported |
-| the load: its party, and the state it ends with (`0x01E0`, `0x01BF`, `0x01BE`) | `Parties/mod.rs`, `load_section`, `load_tail`, `in_map_notices` | ported |
-| the requests `0x80A0` invite, `0x809C` accept, `0x809D` withdraw, `0x809E` decline, `0x80A2` leave, `0x80A9` kick | `Handlers/PartyHandler.rs`, `answer_party_request`; the decisions in `Parties/Rules.rs`, the frames in `Parties/mod.rs` | ported; a refusal sends nothing, as in ASURA |
-| a party of more than one that joins another | `handle_accept`, `rules::merge_leader` | ported; ASURA's own, **not captured** |
-| a leader's travel `0x80B1`: the lock `0x01DA {2}`, the timer `0x01BC`, its cancel `0x80A3` with `0x01DA {0, 0}` | `answer_party_travel`, `start_countdown`, `answer_cancel_countdown`; the time is the copy's own clock | ported; a map with no `name_id` counts down without the window |
-| the questions `0x01E7 {4}` (leave the party) and `{5}` (leave members who have not unlocked the map) | `answer_party_travel`; the request's last byte 0 is the confirmation | ported |
-| a party through a doorway, or after the countdown | `move_party`: the destination expects the party (`Districts::expect`) and keeps each member's number; then each member's own session sends its redirect | ported; ASURA keeps one number for a character across maps, here a number is a copy's own, as retail's are |
-| `/resign`, the death `0x002D` and `0x0026 {4}` after `ResignSecs`, the defeat `0x01D9`, the return `0x80A7` | `WorldSession::resign`, `RunningCopy::step_parties`, `die_resigned`, `answer_return_to_outpost` | ported. `0x01D9` is sent with the first death that is due once everyone in the map has resigned |
-| a player who leaves the map | `left_instance`; a lost connection in an explorable keeps its place for `ExplorableDisconnectHold` (R11), a goodbye (`0x8008`) does not | ported |
-
-**A party change ends a countdown.** When the leader changes or another party joins, the countdown stops and
-the members get the cancel's own `0x01DA {0, 0}`. That is this tree's: no source shows it.
-
-Missing: coming back to a place that was kept (R11; the place is kept and given up in time, but a login does
-not look for it), parties in the database, `present_characters`, heroes and henchmen, the party search, the
-difficulty toggle, and the defeat of a party whose members were killed.
-
-## 7f. The guild and experience subjects
-
-**Ported by aeratemark (pull request 1) from ASURA `071735e`**, not among this project's copies (7e): the
-guild subject from `asura-world/src/guild.rs` (819 lines), `asura-protocol/src/game/guild.rs` (665),
-`asura-rules/src/guild.rs` (277), `asura-db/src/guilds.rs` (343), `migrations/0029_guilds.sql` and
-`guilds.json`; experience from `asura-rules/src/experience.rs` (124), `asura-world/src/experience.rs` (89),
-`player.rs:341-353` and `:460-569`, and `experience.json`. Not seen on a client in this tree.
-
-| ASURA | this tree | verdict |
-|---|---|---|
-| the guild messages: `0x0118`, `0x0119`, `0x011C`, `0x011F`, `0x0121`, `0x0127`, `0x0128`, `0x012F`, `0x0131`, `0x0132`, `0x0133`, `0x00CC`; the registration window `0x00C4`, `0x0084`, `0x00CA`, `0x00C3 {8, 0}` | `game/src/Server/Packets/GuildPackets.rs` | ported |
-| the rules, the badge, the load's guild block | `game/src/Guilds/mod.rs`; a guild's short number is the running copy's | ported |
-| `/guild create`, `0x8036` create, `0x80B5` invite, `0x80BB` leave, `0x80BE` announcement | `game/src/Handlers/GuildHandler.rs` | ported |
-| the guild tables | `game/src/Guilds/Repository.rs`, `data/sql/base/db_characters/0010-guilds.sql` | ported; ids are the `uuid` text of this database, and `DatabaseCharacters::remove` takes the character's rows with it |
-| the curve, the level and the skill points | `game/src/Characters/Experience.rs`, `config/flavors/Vanilla/World/experience.json` | ported |
-| `set_experience`: the row, then `0x00EE {0, delta}` for a rise of at most one level, else the whole `0x00E9` | `Handlers/CharacterHandler.rs`, `set_experience`; the load's `0x00E9` carries the row's numbers | ported; a body has the health and energy of its new level from its next load on |
-| `/.exp <total>` and `/xp` | `/modify experience`, at AzerothCore's permission for `modify xp`, and `/xp` | ported under this tree's command names |
-| `0036_character_experience.sql` | `data/sql/base/db_characters/0009-character-progress.sql` | **ported thin**: ASURA raises the experience of existing characters to their level's least, and a schema file here may not write a row (rule 7), so an existing character's level follows its experience from its next change on |
-
-Missing, in ASURA too: the prices, the chat line of a creation, what an invited character is told (`0x0123`)
-and its accept, kicks, ranks, guild chat, halls, capes, the other members' rows and the history in a load,
-telling the others of an announcement, and experience from kills and quests.
-
-## 7g. The cartography subject, surveyed and not ported
-
-aeratemark's survey of 2026-11-22, which came with the party port.
-
-**Opened:** `ASURA/crates/asura-world/src/cartography.rs`, 1,968 lines at ASURA `071735e`, against the
-219 lines of `ca9f532` that `game/Maps/Cartography.rs` ports (the announcement and empty bands only).
-**Carried:** none yet. Why the world map neither fills in nor follows the player here: this tree sends
-an all-fogged grid on every load and never sends `0x008C`, the mark that reveals a block as a character
-walks, and nothing keeps a character's explored blocks.
-
-| `cartography.rs` lines | what | needs |
-|---|---|---|
-| 1-165 | the format's reading (bands of 16 rows, byte-sum runs, revealed first, full-dword flush), `TYRIA` dims, `RETAIL_STREAM`, `FULL_STREAM`, `grid_for`, `continent_for` | nothing new |
-| 166-320 | `Grid`: a byte per block, `explore`, `explore_span`, `explore_disc`, `packed`/`from_packed` (LSB-first, row-major) | nothing new |
-| 322-440 | `encode_grid`, `decode_grid`: the two halves of the stream; round-trip ArenaNet's own 38 bytes | nothing new |
-| 443-600 | `startup_blob`, `override_blob`, `stream_for`, `init_carries_stored`, the in-memory refused-init set, `left_out_of_init`, `init_safe` (each band's last 32 blocks cleared), `init_frames_for`, `frames_for` | ASURA's `ASURA_CARTOGRAPHY*` switches would be settings here (`docs/port/04-configuration.md`), not environment variables |
-| 610-640 | `mark_frames`: `0x008C {x, y, 1}` windows of 3 x 3 | the `0x008C` builder (`game/mod.rs:1204-1211`, `map_exploration_mark`, 11 bytes) |
-| 641-760 | `map_rect` (the client's world-map rectangles, upper bounds exclusive; a mark outside one is an immediate `007`), `PRE_SEARING_MAPS`, `pre_searing_union`, `reveal_centres`, `pre_searing_footprint`, `map_shift` (keyed by map), the 96 and 32 unit constants, `LAKESIDE_ANCHOR` | only the pre-Searing rectangles are known; every other map reveals nothing, in ASURA too |
-| 761-822 | `block_at` (WorldCompletion's transform, y flipped, `ceil - 1`), `mark_centre` (clamped to the proven-safe envelope) | nothing new |
-| 824-1090 | `mark_interval`, `replay_start_delay` (ASURA's `intervals.json`), `Walker` (`replay`, `advance`, `queue`, `halt`), `Marker`, `replay_centres`, `spawn_marker` (a paced task, one mark per interval), `footprint_marks` | two settings, a per-session marker task fed from the movement handler, and halting it on travel |
-| 1092-1968 | 45 tests, ArenaNet's stream and the client's two proven blocks among them | ported with the code |
-
-Beside it: `asura-db/src/cartography.rs` (145 lines) and migration `0027_character_cartography.sql` - one
-row per character and continent, `dims_x`, `dims_y` and the packed bits, read when a connection is built
-and written beside the position when it ends (`connection.rs:357-371`, `player.rs:630-648`); the load's
-call (`map.rs:36-60`, `init_frames_for`); the replay after `INSTANCE_LOAD_FINISH` (`player.rs:890-905`);
-the spawn that clears a refused init (`dispatch.rs:32`); and the titles' exploration sync, which reads the
-same grid. The order for the round: the grid and its stream (1-600, with the tests), then the schema and
-its read and write, then `0x008C` and the walker wired into the movement handler and the travel halt.
 
 ## 8. The order this audit imposes
 

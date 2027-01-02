@@ -133,7 +133,7 @@ mod tests {
     use crate::maps::pack::Pack;
 
     fn map(id: u32, name: &str) -> MapEntry {
-        MapEntry { id, kind: Some(0), file_id: 1, name: name.to_string(), instance_value: None, name_id: None }
+        MapEntry { id, kind: Some(0), file_id: 1, name: name.to_string(), instance_value: None }
     }
 
     #[test]

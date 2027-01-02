@@ -31,10 +31,8 @@ use crate::agents::Agent;
 use crate::behaviour::{Happening, UnitAi};
 use crate::combat::Laws;
 use crate::globals::object_mgr::BodyRules;
-use crate::parties::{self, Here, Plan};
-use crate::server::packets::{agent_packets, death_packets, party_packets};
+use crate::server::packets::{agent_packets, death_packets};
 use crate::server::world_socket::SessionQueues;
-use crate::world::MapEntry;
 
 /// One player inside the copy: the view others are told, which names its body, and its session's
 /// outgoing queue.
@@ -54,24 +52,6 @@ impl Member {
             };
         }
     }
-}
-
-/// A travel a player's own session starts for it, on its next update: each connection writes its own
-/// hand-off and is sent its own redirect.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Order {
-    /// The countdown of this leader's party has ended: the party goes there.
-    Lead(MapEntry),
-    /// The party this player is in goes: to this map, where the one who started it arrives, and to the
-    /// copy that expects it.
-    Follow {
-        /// The map.
-        destination: MapEntry,
-        /// The point a doorway leads to, when it was one.
-        landing: Option<(f32, f32)>,
-        /// The district that expects the party.
-        district: u32,
-    },
 }
 
 /// A running copy of a map.
@@ -95,14 +75,6 @@ pub struct RunningCopy {
     last_player: u32,
     /// The last agent id this copy handed out.
     last_agent: u32,
-    /// The parties here (`Parties/mod.rs`).
-    pub(crate) parties: parties::Table,
-    /// The player numbers kept for a party on its way here, by character.
-    kept_numbers: BTreeMap<[u8; 16], u32>,
-    /// The travels the players' sessions are to start, by player.
-    orders: BTreeMap<u32, Order>,
-    /// The numbers this copy's messages name guilds by.
-    guild_ids: crate::guilds::LocalIds,
     /// TEMPORARY - the map's population and the agents it was given here, a proof of work
     /// (`docs/port/34-world-simulation.md`, "A temporary demonstration").
     population: Option<(Arc<crate::maps::population::Population>, Vec<super::sight::Spawned>)>,
@@ -123,10 +95,6 @@ impl RunningCopy {
             elapsed: Duration::ZERO,
             last_player: 0,
             last_agent: 0,
-            parties: parties::Table::default(),
-            kept_numbers: BTreeMap::new(),
-            orders: BTreeMap::new(),
-            guild_ids: crate::guilds::LocalIds::default(),
             population: None,
         }
     }
@@ -183,26 +151,6 @@ impl RunningCopy {
         self.last_player
     }
 
-    /// The player number of a character that is loading: the one kept for it when its party was expected
-    /// here ([`RunningCopy::expect`]), or the next.
-    pub fn number_of(&mut self, character: [u8; 16]) -> u32 {
-        self.kept_numbers.remove(&character).unwrap_or_else(|| self.allocate_player())
-    }
-
-    /// A party is on its way, its leader first: each member is given its player number, and the party is
-    /// kept for them until `hold` has passed.
-    pub fn expect(&mut self, characters: &[[u8; 16]], hold: Duration) {
-        let members: Vec<u32> = characters
-            .iter()
-            .map(|character| {
-                let number = self.allocate_player();
-                self.kept_numbers.insert(*character, number);
-                number
-            })
-            .collect();
-        self.parties.expect(&members, self.due_in(hold));
-    }
-
     /// The next agent id in this copy, counted from 1, apart from the player numbers
     /// (`allocate_player`).
     pub fn allocate_agent(&mut self) -> u32 {
@@ -228,7 +176,6 @@ impl RunningCopy {
             self.update_body(agent_id, diff, laws);
         }
         self.step_deaths(laws);
-        self.step_parties();
         self.step_shots(laws);
         for agent_id in self.agent_ids() {
             self.step_using(agent_id, laws);
@@ -237,88 +184,6 @@ impl RunningCopy {
         self.run_behaviours(diff, laws);
         for agent_id in self.agent_ids() {
             self.tell_changes(agent_id, laws.rules);
-        }
-    }
-
-    /// What is due for the parties: a resigned member dies and a party all of whose members resigned is
-    /// defeated, a countdown ends, and a place kept too long is given up.
-    fn step_parties(&mut self) {
-        let now = self.now();
-        for (player_id, defeated) in self.parties.due_resignations(now) {
-            if let Some(agent_id) = self.members.get(&player_id).map(|member| member.view.agent_id) {
-                self.die_resigned(agent_id);
-            }
-            for member in defeated {
-                self.tell_player(member, &[party_packets::party_defeated()]);
-            }
-        }
-        for (leader, destination) in self.parties.ended_countdowns(now) {
-            self.order(leader, Order::Lead(destination));
-        }
-        // Nothing but a party changing asks what the map allows, so an expiry states no size.
-        let here = Here { me: 0, in_outpost: false, max_size: None, everyone: self.player_ids() };
-        let plan = self.parties.expire(&here, now);
-        self.deliver(&plan);
-    }
-
-    /// `/resign` of the player whose body this is: it dies after `delay`. False when it has resigned
-    /// already, or is no player's.
-    pub fn resign(&mut self, agent_id: u32, delay: Duration) -> bool {
-        let due = self.due_in(delay);
-        match self.player_of(agent_id) {
-            Some(player_id) => self.parties.resign(player_id, due),
-            None => false,
-        }
-    }
-
-    /// A time from now, on the copy's clock.
-    pub fn due_in(&self, after: Duration) -> u64 {
-        self.now() + u64::try_from(after.as_millis()).unwrap_or(u64::MAX / 2)
-    }
-
-    /// Ask a player's session to start a travel.
-    pub(crate) fn order(&mut self, player_id: u32, order: Order) {
-        self.orders.insert(player_id, order);
-    }
-
-    /// The travel a player's session is to start, once.
-    pub(crate) fn take_order(&mut self, player_id: u32) -> Option<Order> {
-        self.orders.remove(&player_id)
-    }
-
-    /// Push each player the frames a party's change tells it, in the order they were made.
-    pub(crate) fn deliver(&self, plan: &Plan) {
-        for (player_id, frames) in plan {
-            self.tell_player(*player_id, frames);
-        }
-    }
-
-    /// Push frames to one player.
-    pub(crate) fn tell_player(&self, player_id: u32, frames: &[Vec<u8>]) {
-        if let Some(member) = self.members.get(&player_id).filter(|_| !frames.is_empty()) {
-            member.outbox.send(frames);
-        }
-    }
-
-    /// The player whose body this is.
-    fn player_of(&self, agent_id: u32) -> Option<u32> {
-        self.members.values().map(|member| &member.view).find(|view| view.agent_id == agent_id).map(|view| view.player_id)
-    }
-
-    /// The view of a player inside.
-    pub fn view(&self, player_id: u32) -> Option<&PeerView> {
-        self.members.get(&player_id).map(|member| &member.view)
-    }
-
-    /// A player's guild as this copy names it.
-    pub fn badge(&mut self, guild: &crate::guilds::Guild) -> crate::guilds::Badge {
-        crate::guilds::Badge { local_id: self.guild_ids.of(guild.id), guild: guild.clone() }
-    }
-
-    /// Remember a player's guild for players who enter later.
-    pub fn wear_guild(&mut self, player_id: u32, badge: Option<crate::guilds::Badge>) {
-        if let Some(member) = self.members.get_mut(&player_id) {
-            member.view.guild = badge;
         }
     }
 
@@ -491,7 +356,6 @@ impl RunningCopy {
     /// A player leaves with its body, answering its view when it was inside.
     pub fn leave(&mut self, player_id: u32) -> Option<PeerView> {
         let view = self.members.remove(&player_id)?.view;
-        self.orders.remove(&player_id);
         self.bodies.remove(&view.agent_id);
         self.told_max_health.retain(|(player, of)| *player != player_id && *of != view.agent_id);
         Some(view)
@@ -549,13 +413,6 @@ mod tests {
                 direction: (0.0, 1.0),
             },
             equipped: [0u32; 9],
-            character: [0; 16],
-            appearance: 0x0310_0000,
-            profession: 1,
-            secondary_profession: 0,
-            level: 1,
-            wearing: Vec::new(),
-            guild: None,
             displayed_rank: 0,
             map_id: 148,
             district: 1,
@@ -629,47 +486,5 @@ mod tests {
         copy.step(Duration::from_millis(100), &laws);
         copy.step(Duration::from_millis(50), &laws);
         assert_eq!(copy.elapsed(), Duration::from_millis(150));
-    }
-
-    /// A party is expected with its numbers: whoever arrives first, each has the number its party was
-    /// told, and everyone else has one of its own.
-    #[test]
-    fn a_party_arrives_under_the_numbers_kept_for_it() {
-        let mut copy = RunningCopy::new(146, 1);
-        assert_eq!(copy.number_of([9; 16]), 1);
-        copy.expect(&[[1; 16], [2; 16]], Duration::from_secs(900));
-        assert_eq!(copy.number_of([2; 16]), 3);
-        assert_eq!(copy.number_of([8; 16]), 4);
-        assert_eq!(copy.number_of([1; 16]), 2);
-        assert_eq!(copy.parties.enter(3).members, vec![2, 3]);
-        assert_eq!(copy.parties.leader_and_size(3), (2, 2));
-    }
-
-    /// A resignation runs on the copy's clock: the body dies with the recorded pair, the party is
-    /// defeated, and the body does not come back by itself.
-    #[test]
-    fn a_resigned_player_dies_when_its_time_has_come() {
-        let rules = BodyRules::default();
-        let skills = crate::skills::Catalog::default();
-        let graphs = crate::terrain::PathGraphs::default();
-        let laws = Laws { rules: &rules, skills: &skills, graphs: &graphs };
-        let mut copy = RunningCopy::new(146, 1);
-        let queue = Arc::new(SessionQueues::new());
-        let mut body = Agent::new(7, (0.0, 0.0), 0, (1.0, 0.0), 288.0);
-        body.combat.is_player = true;
-        body.unit.set_max_health(100);
-        body.unit.fill(100, 100);
-        copy.join(PeerView { agent_id: 7, ..view(1) }, Arc::clone(&queue), Some(body));
-        copy.parties.enter(1);
-        assert!(copy.resign(7, Duration::from_secs(5)));
-        copy.step(Duration::from_millis(4900), &laws);
-        assert!(copy.is_alive(7));
-        queue.take_outgoing();
-        copy.step(Duration::from_millis(200), &laws);
-        assert!(!copy.is_alive(7));
-        let headers: Vec<u16> = queue.take_outgoing().iter().map(|frame| u16::from_le_bytes([frame[0], frame[1]])).collect();
-        assert_eq!(headers[..3], [0x002D, 0x0026, 0x01D9], "{headers:04X?}");
-        copy.step(Duration::from_secs(600), &laws);
-        assert!(!copy.is_alive(7), "a resigned player waits for its party's return");
     }
 }

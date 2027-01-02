@@ -61,13 +61,6 @@ fn view(id: u32) -> PeerView {
         security: common::common::AccountTypes::Player,
         standing: Standing { position: (0.0, 0.0), plane: 0, direction: (1.0, 0.0) },
         equipped: [0; 9],
-        character: [0; 16],
-        appearance: 0x0310_0000,
-        profession: 1,
-        secondary_profession: 0,
-        level: 1,
-        wearing: Vec::new(),
-        guild: None,
         displayed_rank: 0,
         map_id: 280,
         district: 1,
@@ -261,7 +254,6 @@ fn a_foe_out_of_reach_walks_to_its_target() {
         file_id: 165_811,
         name: "Isle of the Nameless".to_string(),
         instance_value: None,
-        name_id: None,
     };
     assert_eq!(graphs.bind(&[isle]), 1);
     let laws = Laws { graphs: &graphs, ..laws() };

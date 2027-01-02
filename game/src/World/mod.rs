@@ -42,9 +42,6 @@ pub struct MapEntry {
     /// left out of the instance table - a wrong value is worse than a destination the client cannot
     /// resolve yet (`ASURA/crates/asura-world/src/instance_table.rs:12-13`, `44-42`).
     pub instance_value: Option<u32>,
-    /// The client's own text for the map's name, by its number in the client's text table: what a party's
-    /// travel countdown names the destination with (`0x01BC`). `None` draws no countdown window.
-    pub name_id: Option<u32>,
 }
 
 impl MapEntry {
@@ -162,13 +159,6 @@ pub struct World {
     /// the world serves anything, and the world's own moments raise them
     /// (`game/Scripting/mod.rs`, the reference's `sScriptMgr`).
     scripts: Arc<Mutex<crate::scripting::ScriptMgr>>,
-    /// The most players a party may hold, by map id (`party_sizes.json`); a map that is not here takes
-    /// `World.PartySizeCap` (R15).
-    party_sizes: std::collections::HashMap<u32, u32>,
-    /// The experience curve (`experience.json`, `Characters/Experience.rs`).
-    experience: Option<crate::characters::experience::Curve>,
-    /// The guild settings (`Server/guilds.json`, `Guilds/mod.rs`).
-    guilds: Option<crate::guilds::Settings>,
     /// How long it has been since the copies were last swept: the world's own slower timer, the
     /// reference's `WorldUpdateTimer` arrangement - the program's loop says how much time passed and
     /// this decides whether a thing that does not run every tick is due (`World.cpp:1131`).
@@ -223,30 +213,6 @@ pub fn first_outpost(maps: &[MapEntry], wanted: u32) -> Option<&MapEntry> {
     maps.iter()
         .filter(|map| map.kind == Some(map_kind::OUTPOST))
         .min_by_key(|map| map.id)
-}
-
-/// Read a `party_sizes.json` text: every `maps` key a map id, every value an object with a `value`.
-fn parse_party_sizes(text: &str) -> Result<std::collections::HashMap<u32, u32>, String> {
-    let document: serde_json::Value =
-        serde_json::from_str(text).map_err(|error| error.to_string())?;
-    let maps = document
-        .get("maps")
-        .and_then(serde_json::Value::as_object)
-        .ok_or("it has no \"maps\" object")?;
-    let mut sizes = std::collections::HashMap::new();
-    for (key, entry) in maps {
-        let map_id: u32 = key
-            .parse()
-            .map_err(|_| format!("the key \"{key}\" is not a map id"))?;
-        let size = entry
-            .get("value")
-            .and_then(serde_json::Value::as_u64)
-            .and_then(|value| u32::try_from(value).ok())
-            .filter(|value| *value > 0)
-            .ok_or(format!("map {map_id} states no positive \"value\""))?;
-        sizes.insert(map_id, size);
-    }
-    Ok(sizes)
 }
 
 impl World {
@@ -400,78 +366,6 @@ impl World {
         &self.skills
     }
 
-    /// Read the flavor's party sizes (`party_sizes.json`): `{"maps": {"<map id>": {"value": <size>}}}`.
-    /// A missing or broken file stops the start (rule 7).
-    pub fn load_party_sizes(&mut self, path: impl AsRef<std::path::Path>, log: &Log) -> Result<(), String> {
-        let path = path.as_ref();
-        let text = std::fs::read_to_string(path)
-            .map_err(|error| format!("{} is not readable: {error}", path.display()))?;
-        self.party_sizes = parse_party_sizes(&text)
-            .map_err(|error| format!("{} is not a party sizes file: {error}", path.display()))?;
-        log.out(
-            LogLevel::Info,
-            "server.worldserver",
-            format!(
-                "Party sizes: {} map(s) from {}; every other map takes PartySizeCap (R15).",
-                self.party_sizes.len(),
-                path.display()
-            ),
-        );
-        Ok(())
-    }
-
-    /// The most players a party may hold on a map: the flavor's own size for it, or `PartySizeCap` (R15).
-    pub fn max_party_size(&self, map_id: u32) -> u32 {
-        self.party_sizes.get(&map_id).copied().unwrap_or(self.settings.party_size_cap)
-    }
-
-    /// Read the flavor's experience curve (`experience.json`). A missing or broken file stops the start.
-    pub fn load_experience(&mut self, path: impl AsRef<std::path::Path>, log: &Log) -> Result<(), String> {
-        let path = path.as_ref();
-        let curve = crate::characters::experience::load(path)?;
-        log.out(
-            LogLevel::Info,
-            "server.worldserver",
-            format!(
-                "Experience from {}: level 2 at {}, level {} at {}.",
-                path.display(),
-                curve.threshold(2),
-                curve.max_level,
-                curve.max_total()
-            ),
-        );
-        self.experience = Some(curve);
-        Ok(())
-    }
-
-    /// The experience curve, when the world read one.
-    pub fn experience(&self) -> Option<&crate::characters::experience::Curve> {
-        self.experience.as_ref()
-    }
-
-    /// Read the flavor's guild settings (`Server/guilds.json`). A missing or broken file stops the start.
-    pub fn load_guilds(&mut self, path: impl AsRef<std::path::Path>, log: &Log) -> Result<(), String> {
-        let path = path.as_ref();
-        let settings = crate::guilds::Settings::load(path)?;
-        log.out(
-            LogLevel::Info,
-            "server.worldserver",
-            format!(
-                "Guild settings from {}: creation and invitations are free; the prices {} and {} are not charged yet.",
-                path.display(),
-                settings.creation_price,
-                settings.invite_fee
-            ),
-        );
-        self.guilds = Some(settings);
-        Ok(())
-    }
-
-    /// The guild settings, when the world read them.
-    pub fn guilds(&self) -> Option<&crate::guilds::Settings> {
-        self.guilds.as_ref()
-    }
-
     /// Vanilla titles available to each load in this world.
     pub fn titles(&self) -> &crate::characters::titles::VanillaTitles {
         &self.titles
@@ -500,9 +394,6 @@ impl World {
             sessions: crate::server::world_session_mgr::WorldSessionMgr::new(),
             logins: crate::accounts::logins::AccountLogins::new(),
             scripts: Arc::new(Mutex::new(crate::scripting::ScriptMgr::new())),
-            party_sizes: std::collections::HashMap::new(),
-            experience: None,
-            guilds: None,
             sweep_elapsed: Mutex::new(std::time::Duration::ZERO),
             walks: Default::default(),
             stop: std::sync::atomic::AtomicU8::new(NO_STOP),
@@ -1031,7 +922,6 @@ mod tests {
             file_id: 113_021,
             name: "Ascalon City (pre-Searing)".to_string(),
             instance_value: Some(0xBB14_F539),
-            name_id: None,
         };
         {
             let districts = world.districts();
@@ -1064,7 +954,6 @@ mod tests {
             file_id: 113_021,
             name: "Ascalon City (pre-Searing)".to_string(),
             instance_value: Some(0xBB14_F539),
-            name_id: None,
         };
         {
             let districts = world.districts();
@@ -1087,7 +976,6 @@ mod tests {
             file_id: id * 100,
             name: format!("outpost {id}"),
             instance_value: Some(id),
-            name_id: None,
         };
         let explorable = |id: u32| MapEntry {
             id,
@@ -1095,7 +983,6 @@ mod tests {
             file_id: id * 100,
             name: format!("explorable {id}"),
             instance_value: Some(id),
-            name_id: None,
         };
         let mut world = World::new(1);
         world.set_maps(vec![explorable(146), outpost(148), outpost(149)], Vec::new());
@@ -1136,7 +1023,6 @@ mod tests {
             file_id: 113_021,
             name: "Ascalon City (pre-Searing)".to_string(),
             instance_value: Some(0xBB14_F539),
-            name_id: None,
         };
         assert_eq!(named.label(), "Ascalon City (pre-Searing) (148)");
         assert_eq!(named.kind_name(), "outpost");
@@ -1146,7 +1032,6 @@ mod tests {
             file_id: 0,
             name: String::new(),
             instance_value: None,
-            name_id: None,
         };
         assert_eq!(unnamed.label(), "map 999", "an unnamed map names its id");
         assert_eq!(unnamed.kind_name(), "explorable");
@@ -1156,7 +1041,6 @@ mod tests {
             file_id: 0,
             name: "Character creation".to_string(),
             instance_value: None,
-            name_id: None,
         };
         assert_eq!(other.kind_name(), "other", "a kind this world does not host");
     }
@@ -1172,7 +1056,6 @@ mod tests {
                     file_id: 0,
                     name: "Character creation".to_string(),
                     instance_value: None,
-                    name_id: None,
                 },
                 MapEntry {
                     id: 148,
@@ -1180,7 +1063,6 @@ mod tests {
                     file_id: 112_509,
                     name: "Ascalon City (pre-Searing)".to_string(),
                     instance_value: Some(0xBB14_F539),
-                    name_id: None,
                 },
             ],
             vec![crate::maps::MapSpawn {
@@ -1232,7 +1114,6 @@ mod tests {
             file_id: 113_021,
             name: "Ascalon City (pre-Searing)".to_string(),
             instance_value: Some(0xBB14_F539),
-            name_id: None,
         };
         assert!(host.is_hostable());
         let creation = MapEntry {
@@ -1241,7 +1122,6 @@ mod tests {
             file_id: 0,
             name: "Character Creation".to_string(),
             instance_value: None,
-            name_id: None,
         };
         assert!(creation.is_hostable(), "the creation instance needs no geometry");
         let no_blob = MapEntry {
@@ -1255,7 +1135,6 @@ mod tests {
             file_id: 0,
             name: String::new(),
             instance_value: Some(943_034_109),
-            name_id: None,
         };
         assert!(
             !destination_only.is_hostable(),
@@ -1468,7 +1347,6 @@ mod tests {
                     file_id: 0,
                     name: "Character creation".to_string(),
                     instance_value: None,
-                    name_id: None,
                 },
                 MapEntry {
                     id: 148,
@@ -1476,7 +1354,6 @@ mod tests {
                     file_id: 0x1B97D,
                     name: "Ascalon City (pre-Searing)".to_string(),
                     instance_value: Some(0xBB14_F539),
-                    name_id: None,
                 },
                 MapEntry {
                     id: 146,
@@ -1484,7 +1361,6 @@ mod tests {
                     file_id: 0x1,
                     name: "a map with no graph".to_string(),
                     instance_value: None,
-                    name_id: None,
                 },
             ],
             world.spawns().to_vec(),

@@ -136,7 +136,6 @@ mod tests {
             file_id: 1,
             name: name.to_string(),
             instance_value: None,
-            name_id: None,
         }
     }
 

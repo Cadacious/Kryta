@@ -18,14 +18,14 @@ pub fn add_scripts(mgr: &mut ScriptMgr) {
 mod tests {
     use super::*;
 
-    /// The loader registers the seven command scripts and the chat log, which answers one hook.
+    /// The loader registers the six command scripts and the chat log, which answers one hook.
     #[test]
     fn the_loader_registers_the_scripts() {
         let mut mgr = ScriptMgr::new();
         mgr.set_script_loader(add_scripts);
         let summary = mgr.initialize().unwrap();
-        assert_eq!(summary.scripts, 8);
+        assert_eq!(summary.scripts, 7);
         assert_eq!(summary.hooks, 1);
-        assert_eq!(mgr.get_chat_commands().len(), 7);
+        assert_eq!(mgr.get_chat_commands().len(), 6);
     }
 }

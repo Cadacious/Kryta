@@ -27,20 +27,6 @@ pub(crate) const UNLOCKED_MAP_ZEROS: &[u32] = &[0u32; 31];
 /// Full morale, which a fresh agent has (`ASURA/crates/asura-world/src/player.rs`, `MORALE_FULL`).
 const MORALE_FULL: u32 = 100;
 
-/// `0x00E9`, the progress record, at full morale: what the load states, and what a change of experience
-/// restates when an award cannot say it (`ASURA/crates/asura-world/src/player.rs:346-353`, `:547-558`).
-/// Experience is first, the level tenth, morale eleventh, the skill points held and earned last. The client
-/// shows 0 for a number it is not told.
-pub(crate) fn progress_record(progress: &crate::characters::experience::Progress) -> Vec<u8> {
-    let mut record = [0u32; character_packets::FACTIONS_DWORDS];
-    record[0] = progress.experience;
-    record[9] = u32::from(progress.level);
-    record[10] = MORALE_FULL;
-    record[13] = progress.skill_points;
-    record[14] = progress.skill_points_total;
-    character_packets::character_update_factions(&record)
-}
-
 /// The character a load is told as: the two ids it is named by, where it stands, what it
 /// wears, the instances it has reached, and what its progress record says about it.
 pub(crate) struct Player {
@@ -60,8 +46,7 @@ pub(crate) struct Player {
     pub gold: u32,
     pub profession: u8,
     pub unlocked_professions: u32,
-    /// Its experience, level and skill points.
-    pub progress: crate::characters::experience::Progress,
+    pub level: u8,
     pub name: String,
 }
 
@@ -114,7 +99,7 @@ impl Player {
     /// and the agent it is drawn as, the agent's own properties and look, the party, and the
     /// message that ends the load.
     ///
-    /// The players already in this copy of the map are introduced after it, and that is the
+    /// The players already in this copy of the map are introduced ahead of it, and that is the
     /// session's to do: it is the district that knows who else is there. So is the bitmap of
     /// reached instances - it is the character's rows, read with the arrival's own R12 write, and
     /// handed here as the list the block names.
@@ -139,6 +124,11 @@ impl Player {
         let direction = self.direction;
         let appearance = self.appearance;
         let equipped = self.equipped;
+        let mut progress = [0u32; character_packets::FACTIONS_DWORDS];
+        // Experience has no column yet; level and morale do, and the client shows 0 for a level
+        // it is not told (`ASURA/crates/asura-world/src/player.rs`).
+        progress[9] = u32::from(self.level);
+        progress[10] = MORALE_FULL;
         let mut frames = Vec::with_capacity(40);
         frames.push(misc_packets::pvp_update_unlocked_skills(&[]));
         frames.push(misc_packets::pvp_update_unlocked_heroes(&[0xFFFF_FFFF; 8]));
@@ -210,7 +200,7 @@ impl Player {
             frames.push(character_packets::preferences_blob(preferences));
         }
         frames.push(character_packets::update_unlocked_skills(&[]));
-        frames.push(progress_record(&self.progress));
+        frames.push(character_packets::character_update_factions(&progress));
         // The whole display-mode byte under the full mask: `FF, FF` for a character that never
         // chose, which is the retail server's own load
         // (`recordings/client/raw/creation-armor-head-hidden-unfiltered.jsonl` seq 2383), and the
@@ -254,7 +244,7 @@ impl Player {
         frames.push(agent_packets::agent_property_update_int(
             agent_packets::AGENT_PROPERTY_PUBLIC_LEVEL,
             agent,
-            u32::from(self.progress.level),
+            u32::from(self.level),
         ));
         frames.push(agent_packets::agent_initial_effects(agent, 0));
         frames.push(agent_packets::world_create_agent(
@@ -314,7 +304,7 @@ mod tests {
             gold: 0,
             profession: 1,
             unlocked_professions: 2,
-            progress: crate::characters::experience::Progress { level: 1, ..Default::default() },
+            level: 1,
             name: "Prefs One".to_string(),
         }
     }

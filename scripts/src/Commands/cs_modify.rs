@@ -21,9 +21,6 @@
 //! and told as the reference's: the value is checked (`CheckModifyInt32`), then set, then the speaker
 //! told the numbers the body holds afterwards.
 //!
-//! `modify experience` is the third, at AzerothCore's permission for `modify xp`; it sets the total, as
-//! ASURA's `.exp` does, because the level follows from the total (`game/src/Characters/Experience.rs`).
-//!
 //! **Ported thin, and said so.** The other `modify` commands (`mana`, `rage`, `runicpower`, `money`,
 //! `scale`, `bit`, `faction`, `spell`, `talentpoints`, `mount`, `honor`, `reputation`, `arenapoints`,
 //! `drunk`, `standstate`, `phase`, `gender`, `speed ...`) and `morph ...` are not here. What a command
@@ -46,12 +43,6 @@ impl ScriptObject for ModifyCommandscript {
 impl CommandScript for ModifyCommandscript {
     fn get_commands(&self) -> ChatCommandTable {
         let modify_command_table = vec![
-            ChatCommandBuilder::command(
-                "experience",
-                handle_modify_experience_command,
-                rbac::RBAC_PERM_COMMAND_MODIFY_XP,
-                Console::No,
-            ),
             ChatCommandBuilder::table(
                 "health",
                 vec![
@@ -108,24 +99,6 @@ fn check_modify_int32(handler: &mut ChatHandler<'_>, value: i32) -> bool {
         return false;
     }
     true
-}
-
-/// `modify experience #total`: AzerothCore's `modify xp` by its permission, and ASURA's `.exp` by what it
-/// does: the character's total experience, from which its level and skill points follow.
-fn handle_modify_experience_command(handler: &mut ChatHandler<'_>, (total,): (u32,)) -> bool {
-    let Some(session) = handler.session() else {
-        return false;
-    };
-    match session.set_experience(total) {
-        Ok(progress) => {
-            session.send_sys_line(&super::progress_line(&progress));
-            true
-        }
-        Err(why) => {
-            session.send_error_line(&why);
-            false
-        }
-    }
 }
 
 /// `modify health #health`: the body's current health, never above its maximum. Checked and told as

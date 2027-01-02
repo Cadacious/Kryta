@@ -6,8 +6,6 @@ The faithful base pack: the client's own vocabulary and the values a faithful wo
 Vanilla/
   titles.json         vanilla title IDs and editable custom titles
   vanilla-title-wire.json   captured vanilla title packet records
-  party_sizes.json    how many players a party may hold on a map, where it is not PartySizeCap (read at start-up)
-  experience.json     the experience curve and the skill points a level gives (read at start-up)
   character_spawn.json      the map a new character is created in, per campaign
   health-rules.json   the health rules every body runs by: base maximum health by level, the pip
                       and its caps, natural regeneration (docs/decisions/0020; read at start-up)

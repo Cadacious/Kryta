@@ -161,7 +161,7 @@ working server's own trace of one login into map 146 (build 39112/39167), messag
 | 1 | server -> client | `0x017C` | 6 | the load begins |
 | 2 | server -> client | `0x0186` | 2 | the player-data stream opens |
 | 3 | server -> client | `0x017D` | 4 + 2n | the character's name, a counted UTF-16 string: 14 bytes for "Appok" (5 units) |
-| 4 | server -> client | `0x019A` | 16 | the instance: the agent, the map id, one flag byte (0 for an outpost, 1 for an explorable), the district, the language and two bytes |
+| 4 | server -> client | `0x019A` | 16 | the instance: the agent, the map id, one flag byte (1 in every capture), the district, the language and two bytes |
 | 5 | server -> client | `0x000C` | 2 | the ping request, unasked |
 | 6 | server -> client | `0x000D` | 6 | its reply: 20 |
 | 7 | client -> server | `0x8091` | 4 | it asks for its items (after `0x800A`, `0x800B` and `0x8009`, which is the machine information and are answered with nothing) |
@@ -217,15 +217,6 @@ One block, in this order, ported from the working implementation's own
 - Before 2026-11-12 this tree sent frames 16 to 18 only, and no party at all: the client hung on
   the loading screen (`m_partyClient`, `PyCliParty.cpp(650)`), and the agent it is played as was
   never created.
-- **Outpost and explorable are the map's own type, not one constant.** A type-0 map is an outpost:
-  `0x019A` carries 0, party changes are allowed, and the copy is one district of many. A type-1 map
-  is an explorable: `0x019A` carries 1, the party is fixed, and the copy is that party's own.
-- **Other players are introduced after the load's own block, never before it**
-  (`ASURA/crates/asura-world/src/player.rs:784-822`): before it, the client created them before it had read
-  its own team token (`0x00F2`, frame 7) and drew them as enemies (aeratemark's measurement, 2026-11-22). One
-  introduction is `0x0059`, the guild's `0x0121` and property 30, `0x00B0`, `0x00B1`, `0x00A6`, `0x009F`
-  property 36, the title's `0x00F4`, `0x003C`, `0x00F0`, `0x0020`, a `0x015E` for each worn piece, `0x006E`
-  and `0x0048` (`recordings/client/feature/maps/pre-searing-load-3.jsonl` seq 210-228, 299-312).
 - The appearance word is the character's own from its row, or `World.Appearance` when the row has
   none - `0x03100000`, profession 1 and hair style 3, which is what every capture carries because it
   is the reference's own default (E74 packs the word's fields).
@@ -235,11 +226,6 @@ One block, in this order, ported from the working implementation's own
   41 maximum energy, `0xA2` 43 energy rate, `0x9F` 42 maximum health
   (`recordings/client/feature/isle/arrive-and-tour.jsonl` seq 1083-1085).
 
-- **A load ends with its guild, its party and the party's state.** `0x011C` alone for a character in no
-  guild; then `0x00B0`, one `0x00B1` a member and the party's own frames (the next point) with one
-  `0x01CC` a member, 1 for the one loading and 0 for the others; then `0x01E0`, `0x01BF`, `0x01BE` and
-  `0x01E0` in an outpost, `0x01BF` and `0x01BE` in an explorable, every value 0 (`Parties/mod.rs`,
-  `load_section`, `load_tail`).
 - **The party is four frames and the order is the party object.** `0x01D3` creates it, `0x01CC` adds
   the player, `0x01D4` ends the member stream, and only then does `0x01B3` say which party the
   character is in. A client given `0x01B3` alone asserts `m_partyClient` in `PyCliParty.cpp(650)` -

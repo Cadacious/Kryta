@@ -1943,7 +1943,6 @@ mod tests {
                 file_id: 0x1B97D,
                 name: "Ascalon City (pre-Searing)".to_string(),
                 instance_value: Some(0xBB14_F539),
-                name_id: None,
             },
             MapEntry {
                 id: 146,
@@ -1951,7 +1950,6 @@ mod tests {
                 file_id: 0x1B97E,
                 name: "Lakeside County".to_string(),
                 instance_value: None,
-                name_id: None,
             },
         ];
         assert_eq!(graphs.bind(&maps), 1, "only the map whose blob is loaded binds");
@@ -1991,7 +1989,6 @@ mod tests {
             file_id: 0x1B97D,
             name: "Ascalon City (pre-Searing)".to_string(),
             instance_value: None,
-            name_id: None,
         }]);
         let settings = crate::terrain::pathfind::directional::DirectionalSettings::default();
         // Up from the lower trapezoid: the walk follows the direction across the edge above it.
@@ -2021,7 +2018,6 @@ mod tests {
             file_id: 113_021,
             name: "Lakeside County".to_string(),
             instance_value: None,
-            name_id: None,
         }]);
         let settings = crate::terrain::pathfind::directional::DirectionalSettings::default();
         let heading = (-652.361_15, 405.276_3);
@@ -2054,7 +2050,6 @@ mod tests {
             file_id: 0x1B97D,
             name: "Ascalon City (pre-Searing)".to_string(),
             instance_value: Some(0xBB14_F539),
-            name_id: None,
         };
         let graphs = PathGraphs::load(&path, std::slice::from_ref(&map)).expect("open the archive");
         assert_eq!(graphs.imported(), 1, "map 148s blob imported");

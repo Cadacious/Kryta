@@ -14,8 +14,6 @@ pub mod chat_packets;
 pub mod combat_packets;
 #[path = "DeathPackets.rs"]
 pub mod death_packets;
-#[path = "GuildPackets.rs"]
-pub mod guild_packets;
 #[path = "InstancePackets.rs"]
 pub mod instance_packets;
 #[path = "ItemPackets.rs"]

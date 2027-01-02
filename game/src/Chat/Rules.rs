@@ -266,18 +266,18 @@ impl Speaker {
 /// - in an **explorable** with nobody else in it, an All or a Trade line gets `#1916`
 ///   (`trade-explorable.jsonl` seq 49-50, 149-150).
 ///
-/// Anything else - a Team line in an explorable, a Team line the party heard, any line in an explorable with others in it, a map of
+/// Anything else - a Team line in an explorable, any line in an explorable with others in it, a map of
 /// another kind - was not recorded, and gets nothing.
 ///
 /// The client's own wording: `#1915` "No one hears you."; `#1916` says the same and that a combat area is
 /// the player's own private copy of the map.
 ///
-/// `alone` is whether no other player heard the line: nobody else in the copy, or for a Team line nobody
-/// else of the party in it.
+/// `alone` is whether no other player is in the copy. This tree has no parties (`game/src/Parties/` is
+/// not ported), so every player's party is itself and a Team line reaches no party member.
 pub fn notice_after(map_kind: Option<u8>, channel: u8, alone: bool) -> Option<&'static [u16]> {
     use crate::world::map_kind::{EXPLORABLE, OUTPOST};
     match map_kind {
-        Some(OUTPOST) if alone => {
+        Some(OUTPOST) if channel == chat_packets::CHANNEL_GROUP || alone => {
             Some(&chat_packets::NOTICE_HEARD_BY_NOBODY_OUTPOST)
         }
         Some(EXPLORABLE)
@@ -387,11 +387,11 @@ mod tests {
             chat_packets::CHANNEL_GROUP,
             chat_packets::CHANNEL_TRADE,
         );
-        // channels-outpost.jsonl: All and Trade with players present, nothing; Team in a party of one, the notice.
+        // channels-outpost.jsonl: All and Trade with players present, nothing; Team, the notice.
         assert_eq!(notice_after(outpost, all, false), None);
         assert_eq!(notice_after(outpost, trade, false), None);
         assert_eq!(
-            notice_after(outpost, team, true),
+            notice_after(outpost, team, false),
             Some(&chat_packets::NOTICE_HEARD_BY_NOBODY_OUTPOST[..])
         );
         // throttle.jsonl: All alone in an outpost.

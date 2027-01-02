@@ -8,9 +8,8 @@
 //! honoured (R57) - and a district that is full cannot be entered (R58). The allotment is a setting,
 //! never a constant (R5); it comes from `game/World/WorldConfig.rs` at the moment a character enters.
 //!
-//! An explorable is **private per party** (R3): every entry opens its own copy, and a party that travels
-//! enters the one copy that expects it. A party is announced before it leaves (`Districts::expect`), so
-//! its members arrive in the same copy of an outpost too, whoever arrives first.
+//! An explorable is **private per party** (R3): with no parties yet, one connection is one party, so
+//! each entry opens its own copy.
 //!
 //! A copy outlives its members by the hold (R37: fifteen minutes of nobody inside, for an outpost
 //! and an explorable alike) and is disposed when the hold passes (`sweep`, R40). Its row in
@@ -32,7 +31,7 @@ pub mod sight;
 
 pub use instances::{DatabaseInstances, InstanceRow};
 pub use peers::{PeerView, Standing, farewell, introduction};
-pub use running::{Order, RunningCopy};
+pub use running::RunningCopy;
 
 use common::logging::{Log, LogLevel};
 use std::sync::{Arc, Mutex};
@@ -47,22 +46,12 @@ struct Copy {
     map_id: u32,
     district: u32,
     members: u32,
-    /// The characters of the parties on their way here.
-    expected: Vec<[u8; 16]>,
     /// The row this copy owns, when the world opened one for it.
     db_id: Option<i64>,
     /// When the last member left, in unix seconds; `None` while somebody is inside (R37).
     empty_since: Option<u64>,
     /// The copy that runs: its players and its clock (`Running.rs`).
     running: Arc<Mutex<RunningCopy>>,
-}
-
-impl Copy {
-    /// One more is inside.
-    fn admit(&mut self) {
-        self.members += 1;
-        self.empty_since = None;
-    }
 }
 
 /// The live copies, and the district numbers they hold.
@@ -120,11 +109,11 @@ impl Districts {
         allotment: u32,
     ) -> Result<u32, String> {
         if map.kind != Some(OUTPOST) {
-            // R3: an explorable copy belongs to one party, and whoever no copy expects gets one of its
-            // own - numbered after the copies this world already holds for the map, which is what the
-            // client shows as districts.
+            // R3: an explorable copy belongs to one party. Without parties yet, one connection is
+            // one party, so it gets a copy of its own - numbered after the copies this world already
+            // holds for the map, which is what the client shows as districts.
             let district = self.next_number(map.id);
-            self.open_copy(map, district, language, 1);
+            self.open_copy(map, district, language);
             return Ok(district);
         }
 
@@ -138,72 +127,25 @@ impl Districts {
                             district_hint, map.id, copy.members, allotment
                         ));
                     }
-                    copy.admit();
+                    copy.members += 1;
                     return Ok(district_hint);
                 }
                 None => {
-                    self.open_copy(map, district_hint, language, 1);
+                    self.open_copy(map, district_hint, language);
                     return Ok(district_hint);
                 }
             }
         }
 
         if let Some(copy) = self.first_with_room(map.id, allotment) {
-            copy.admit();
+            copy.members += 1;
             return Ok(copy.district);
         }
 
         // R5: the outpost is full, so the next district opens - the number after the highest held.
         let district = self.next_number(map.id);
-        self.open_copy(map, district, language, 1);
+        self.open_copy(map, district, language);
         Ok(district)
-    }
-
-    /// A party is going to a map: choose the copy it enters, and let that copy expect it. An outpost's is
-    /// the first with room for all of them (R22), or a new one; an explorable's is always a new one (R3).
-    /// `members` are the characters, the leader first; their places are kept for `hold`.
-    pub fn expect(
-        &mut self,
-        map: &MapEntry,
-        members: &[[u8; 16]],
-        allotment: u32,
-        now: u64,
-        hold: std::time::Duration,
-    ) -> u32 {
-        let coming = u32::try_from(members.len()).unwrap_or(u32::MAX);
-        let room = allotment.max(1).saturating_sub(coming.saturating_sub(1));
-        let open = (map.kind == Some(OUTPOST)).then(|| self.first_with_room(map.id, room)).flatten();
-        let district = match open.map(|copy| copy.district) {
-            Some(district) => district,
-            None => {
-                let district = self.next_number(map.id);
-                self.open_copy(map, district, 0, 0);
-                district
-            }
-        };
-        if let Some(copy) = self.copy_mut(map.id, district) {
-            copy.expected.extend_from_slice(members);
-            if copy.members == 0 {
-                copy.empty_since = Some(now);
-            }
-            if let Ok(mut running) = copy.running.lock() {
-                running.expect(members, hold);
-            }
-        }
-        district
-    }
-
-    /// A character enters the copy its party is expected in. False when that copy does not expect it.
-    pub fn enter_expected(&mut self, map_id: u32, district: u32, character: [u8; 16]) -> bool {
-        let Some(copy) = self.copy_mut(map_id, district) else {
-            return false;
-        };
-        let Some(at) = copy.expected.iter().position(|expected| *expected == character) else {
-            return false;
-        };
-        copy.expected.remove(at);
-        copy.admit();
-        true
     }
 
     /// One connection ends, and its place is given back.
@@ -314,8 +256,8 @@ impl Districts {
         self.rules = rules;
     }
 
-    /// Open a copy with so many inside, and write the row that records it.
-    fn open_copy(&mut self, map: &MapEntry, district: u32, language: u32, members: u32) {
+    /// Open a copy, and write the row that records it.
+    fn open_copy(&mut self, map: &MapEntry, district: u32, language: u32) {
         let db_id = match self.store.as_ref() {
             Some(store) => match store.open(map.id, district, language, map.kind.unwrap_or(0)) {
                 Ok(id) => Some(id),
@@ -338,8 +280,7 @@ impl Districts {
         self.copies.push(Copy {
             map_id: map.id,
             district,
-            members,
-            expected: Vec::new(),
+            members: 1,
             db_id,
             empty_since: None,
             running: Arc::new(Mutex::new(running)),
@@ -392,7 +333,6 @@ mod tests {
             // The value a live load of map 148 carried (`0xBB14F539`,
             // `recordings/client/feature/maps/pre-searing-load-3.jsonl` seq 751).
             instance_value: Some(0xBB14_F539),
-            name_id: None,
         }
     }
 
@@ -403,7 +343,6 @@ mod tests {
             file_id: 1,
             name: "Regent Valley".to_string(),
             instance_value: None,
-            name_id: None,
         }
     }
 
@@ -480,40 +419,5 @@ mod tests {
         );
         assert_eq!(districts.sweep(started + 900, 900), vec![(148, 1)]);
         assert_eq!(districts.count_of(148), 0, "and the copy is gone");
-    }
-
-    /// A party enters one copy together: an explorable of its own, and an outpost district with room for
-    /// all of it. Whoever is not expected does not enter that explorable.
-    #[test]
-    fn a_party_enters_the_copy_that_expects_it() {
-        let hold = std::time::Duration::from_secs(900);
-        let field = MapEntry { id: 146, kind: Some(map_kind::EXPLORABLE), ..outpost() };
-        let mut districts = Districts::new();
-        assert_eq!(districts.enter(&field, 0, 0, 100), Ok(1));
-        let district = districts.expect(&field, &[[1; 16], [2; 16]], 100, 0, hold);
-        assert_eq!(district, 2);
-        assert!(!districts.enter_expected(146, 2, [3; 16]));
-        assert_eq!(districts.enter(&field, 2, 0, 100), Ok(3), "someone else has a copy of its own");
-        assert!(districts.enter_expected(146, 2, [1; 16]));
-        assert!(!districts.enter_expected(146, 2, [1; 16]), "once");
-        assert!(districts.enter_expected(146, 2, [2; 16]));
-        assert_eq!(districts.members(146, 2), 2);
-
-        assert_eq!(districts.enter(&outpost(), 0, 0, 2), Ok(1));
-        assert_eq!(districts.expect(&outpost(), &[[1; 16], [2; 16]], 2, 0, hold), 2, "one place is not two");
-    }
-
-    /// A copy someone came back to is not empty, and a party that never came does not keep one.
-    #[test]
-    fn the_hold_counts_only_while_a_copy_is_empty() {
-        let mut districts = Districts::new();
-        districts.enter(&outpost(), 0, 0, 100).unwrap();
-        districts.leave(148, 1, 10);
-        districts.enter(&outpost(), 0, 0, 100).unwrap();
-        assert!(districts.sweep(5000, 900).is_empty(), "someone is inside");
-        let field = MapEntry { id: 146, kind: Some(map_kind::EXPLORABLE), ..outpost() };
-        districts.expect(&field, &[[1; 16]], 100, 5000, std::time::Duration::from_secs(900));
-        assert!(districts.sweep(5800, 900).is_empty());
-        assert_eq!(districts.sweep(5900, 900), vec![(146, 1)]);
     }
 }

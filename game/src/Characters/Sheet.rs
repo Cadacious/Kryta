@@ -31,16 +31,6 @@ pub struct CharacterSheet {
     pub level: u8,
     /// The professions the character has unlocked, as a bitmap.
     pub unlocked_professions: u32,
-    /// Its secondary profession; 0 until it has one.
-    pub secondary_profession: u8,
-    /// The last outpost it was in (R14).
-    pub last_outpost: u16,
-    /// Its total experience (`Characters/Experience.rs`).
-    pub experience: u32,
-    /// The skill points it holds.
-    pub skill_points: u32,
-    /// The skill points it has earned in all.
-    pub skill_points_total: u32,
 }
 
 impl CharacterSheet {
@@ -61,21 +51,6 @@ impl CharacterSheet {
             appearance: 0,
             level: 1,
             unlocked_professions: character_packets::CREATION_UNLOCKED_PROFESSIONS,
-            secondary_profession: 0,
-            last_outpost: 0,
-            experience: 0,
-            skill_points: 0,
-            skill_points_total: 0,
-        }
-    }
-
-    /// Its progress, as the progress record carries it.
-    pub fn progress(&self) -> crate::characters::experience::Progress {
-        crate::characters::experience::Progress {
-            experience: self.experience,
-            level: self.level,
-            skill_points: self.skill_points,
-            skill_points_total: self.skill_points_total,
         }
     }
 }

@@ -25,8 +25,6 @@ pub const AGENT_PROPERTY_UPDATE_FLOAT: u16 = 0x00A2;
 pub const AGENT_UPDATE_MORALE: u16 = 0x009C;
 /// `GAME_SMSG_AGENT_INITIAL_EFFECTS` (`0x00F0`): the effect bitmask an agent starts with.
 pub const AGENT_INITIAL_EFFECTS: u16 = 0x00F0;
-/// `GAME_SMSG_AGENT_UPDATE_PROFESSION` (`0x00A6`): an agent's primary and secondary profession.
-pub const AGENT_UPDATE_PROFESSION: u16 = 0x00A6;
 /// `GAME_SMSG_WORLD_UPDATE_CONTROLLED_AGENT` (`0x0022`): which agent this client drives.
 pub const WORLD_UPDATE_CONTROLLED_AGENT: u16 = 0x0022;
 /// `GAME_SMSG_AGENT_UPDATE_DIRECTION` (`0x0025`): an agent's facing, as a unit vector.
@@ -237,20 +235,6 @@ pub fn agent_initial_effects(agent: u32, effects: u32) -> Vec<u8> {
     body.extend_from_slice(&agent.to_le_bytes());
     body.extend_from_slice(&effects.to_le_bytes());
     frame(AGENT_INITIAL_EFFECTS, &body)
-}
-
-/// `0x00A6`: an agent's primary and secondary profession, ahead of its create.
-///
-/// Reference: `ASURA/crates/asura-world/src/instance.rs`, `introduction`, and its builder
-/// `agent_update_profession` (an agent dword and two bytes). A live introduction sends it for every
-/// other player: `pre-searing-load-3.jsonl` seq 215 carries agent 0x28, primary 2, secondary 0 before
-/// that agent's `0x0020`.
-pub fn agent_update_profession(agent: u32, primary: u8, secondary: u8) -> Vec<u8> {
-    let mut body = Vec::with_capacity(6);
-    body.extend_from_slice(&agent.to_le_bytes());
-    body.push(primary);
-    body.push(secondary);
-    frame(AGENT_UPDATE_PROFESSION, &body)
 }
 
 /// `0x0022`: which agent this client drives - the agent, and the constant the reference sends.

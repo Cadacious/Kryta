@@ -128,7 +128,7 @@ impl WorldSession {
     ///
     /// All and Trade are told to everyone in the copy, the speaker included: GWPS broadcasts the body and
     /// the tag (`GmChat.c:176-177`), and the speaker's own client shows nothing unless it is told. A Team
-    /// line goes to the members of the party who are in the map (`Parties/mod.rs`). Then the notice, when
+    /// line goes to the party, and until parties are here a player's party is itself. Then the notice, when
     /// nobody else heard it, or the throttle's refusal in place of the line (`Chat/Rules.rs`).
     fn speak(&self, state: &mut Connection, peer: &str, sheet: &CharacterSheet, marker: char, spoken: &str) {
         // The body is the coded string the client parses, so a terminator in the text would end it early:
@@ -165,15 +165,9 @@ impl WorldSession {
         if let Some(copy) = self.my_copy(state)
             && let Ok(copy) = copy.lock()
         {
-            let me = state.player_id();
-            let mut heard_by = copy.player_ids();
-            if channel == chat_packets::CHANNEL_GROUP {
-                heard_by = copy.parties.party_of(me).map(|party| party.present()).unwrap_or_default();
-            }
-            heard_by.retain(|player| *player != me);
-            alone = heard_by.is_empty();
-            for player in heard_by {
-                copy.tell_player(player, &frames);
+            alone = copy.others(state.player_id()).is_empty();
+            if channel != chat_packets::CHANNEL_GROUP {
+                copy.broadcast(state.player_id(), &frames);
             }
         }
         let kind = self.world.maps().iter().find(|map| map.id == state.map_id()).and_then(|map| map.kind);
@@ -352,7 +346,7 @@ impl WorldSession {
     }
 
     /// A line that refuses something.
-    pub(crate) fn answer_error(&self, state: &mut Connection, peer: &str, text: &str) {
+    fn answer_error(&self, state: &mut Connection, peer: &str, text: &str) {
         self.answer_line(state, peer, &markup::colour(markup::ERROR_COLOUR, text));
     }
 
@@ -450,24 +444,6 @@ impl crate::chat::chat_handler::ChatSession for ChatLine<'_> {
         // It answers every outcome itself, before the redirect.
         self.answered = true;
         self.session.answer_teleport_command(self.state, self.peer, self.sheet, destination);
-    }
-
-    fn resign(&mut self) {
-        self.answered = true;
-        self.session.resign(self.state, self.peer);
-    }
-
-    fn register_guild(&mut self) {
-        self.answered = true;
-        self.session.open_guild_registration(self.state, self.peer);
-    }
-
-    fn progress(&self) -> crate::characters::experience::Progress {
-        self.state.progress.unwrap_or_else(|| self.sheet.progress())
-    }
-
-    fn set_experience(&mut self, total: u32) -> Result<crate::characters::experience::Progress, String> {
-        self.session.set_experience(self.state, self.peer, self.sheet, total)
     }
 
     fn log(&mut self, line: &str) {
